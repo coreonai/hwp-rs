@@ -126,6 +126,105 @@ fn hwp5_char_shape_properties() {
 }
 
 // ──────────────────────────────────────────────────────────────────────
+// HWP5 drawing shapes — tests/fixtures/shapes_test.hwp
+// ──────────────────────────────────────────────────────────────────────
+
+#[test]
+fn hwp5_shapes_parses_successfully() {
+    let doc = hwp_rs::parse("tests/fixtures/shapes_test.hwp").unwrap();
+    assert_eq!(doc.sections.len(), 1);
+    assert_eq!(doc.sections[0].paragraphs.len(), 5);
+}
+
+#[test]
+fn hwp5_shapes_has_correct_text() {
+    let doc = hwp_rs::parse("tests/fixtures/shapes_test.hwp").unwrap();
+    let texts: Vec<&str> = doc.sections[0]
+        .paragraphs
+        .iter()
+        .map(|p| p.text.as_str())
+        .collect();
+    assert!(texts[0].contains("도형 테스트 문서"));
+    assert!(texts[1].contains("선:"));
+    assert!(texts[2].contains("사각형:"));
+    assert!(texts[3].contains("타원:"));
+    assert!(texts[4].contains("끝"));
+}
+
+#[test]
+fn hwp5_shapes_line_parsed() {
+    use hwp_rs::model::control::Control;
+    use hwp_rs::model::shape::ShapeObject;
+
+    let doc = hwp_rs::parse("tests/fixtures/shapes_test.hwp").unwrap();
+    let para = &doc.sections[0].paragraphs[1]; // "선: "
+    let shape = para.controls.iter().find_map(|c| match c {
+        Control::ShapeObject(s) => Some(s),
+        _ => None,
+    });
+    assert!(shape.is_some(), "expected ShapeObject control on line paragraph");
+    match shape.unwrap() {
+        ShapeObject::Line { x1, y1, .. } => {
+            assert_eq!(*x1, 20000);
+            assert_eq!(*y1, 500);
+        }
+        other => panic!("expected Line, got {:?}", other),
+    }
+}
+
+#[test]
+fn hwp5_shapes_rectangle_parsed() {
+    use hwp_rs::model::control::Control;
+    use hwp_rs::model::shape::ShapeObject;
+
+    let doc = hwp_rs::parse("tests/fixtures/shapes_test.hwp").unwrap();
+    let para = &doc.sections[0].paragraphs[2]; // "사각형: "
+    let shape = para.controls.iter().find_map(|c| match c {
+        Control::ShapeObject(s) => Some(s),
+        _ => None,
+    });
+    assert!(shape.is_some(), "expected ShapeObject control on rectangle paragraph");
+    match shape.unwrap() {
+        ShapeObject::Rectangle { width, height, .. } => {
+            assert_eq!(*width, 15000);
+            assert_eq!(*height, 10000);
+        }
+        other => panic!("expected Rectangle, got {:?}", other),
+    }
+}
+
+#[test]
+fn hwp5_shapes_ellipse_parsed() {
+    use hwp_rs::model::control::Control;
+    use hwp_rs::model::shape::ShapeObject;
+
+    let doc = hwp_rs::parse("tests/fixtures/shapes_test.hwp").unwrap();
+    let para = &doc.sections[0].paragraphs[3]; // "타원: "
+    let shape = para.controls.iter().find_map(|c| match c {
+        Control::ShapeObject(s) => Some(s),
+        _ => None,
+    });
+    assert!(shape.is_some(), "expected ShapeObject control on ellipse paragraph");
+    match shape.unwrap() {
+        ShapeObject::Ellipse { width, height, .. } => {
+            assert_eq!(*width, 12000);
+            assert_eq!(*height, 8000);
+        }
+        other => panic!("expected Ellipse, got {:?}", other),
+    }
+}
+
+#[test]
+fn hwp5_shapes_no_shape_on_plain_paragraphs() {
+    use hwp_rs::model::control::Control;
+
+    let doc = hwp_rs::parse("tests/fixtures/shapes_test.hwp").unwrap();
+    // First paragraph ("도형 테스트 문서") and last ("끝") should have no controls
+    assert!(doc.sections[0].paragraphs[0].controls.is_empty());
+    assert!(doc.sections[0].paragraphs[4].controls.is_empty());
+}
+
+// ──────────────────────────────────────────────────────────────────────
 // HWPX XML format — tests/fixtures/sample.hwpx
 // ──────────────────────────────────────────────────────────────────────
 
