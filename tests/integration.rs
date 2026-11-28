@@ -216,8 +216,6 @@ fn hwp5_shapes_ellipse_parsed() {
 
 #[test]
 fn hwp5_shapes_no_shape_on_plain_paragraphs() {
-    use hwp_rs::model::control::Control;
-
     let doc = hwp_rs::parse("tests/fixtures/shapes_test.hwp").unwrap();
     // First paragraph ("도형 테스트 문서") and last ("끝") should have no controls
     assert!(doc.sections[0].paragraphs[0].controls.is_empty());
