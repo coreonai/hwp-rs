@@ -179,6 +179,12 @@
       margin: 4px 0;
     }
 
+    /* ── Shape styles ── */
+    .hwp-shape svg {
+      display: block;
+      margin: 8px auto;
+    }
+
     /* ── Equation styles ── */
     .hwp-equation {
       display: inline-block;
@@ -939,6 +945,9 @@
           case 'picture':
             div.appendChild(renderPicture(ctrl, images));
             break;
+          case 'shape':
+            div.appendChild(renderShape(ctrl));
+            break;
           case 'equation':
             const eq = document.createElement('span');
             eq.className = 'hwp-equation';
@@ -1102,6 +1111,43 @@
       return img;
     }
 
+    function renderShape(ctrl) {
+      const w = ctrl.width ? (ctrl.width * HWP_UNIT_TO_MM) : 50;
+      const h = ctrl.height ? (ctrl.height * HWP_UNIT_TO_MM) : 50;
+      const svgW = Math.max(w, 1);
+      const svgH = Math.max(h, 1);
+
+      const wrap = document.createElement('div');
+      wrap.className = 'hwp-shape';
+      wrap.dataset.type = 'shape';
+      wrap.dataset.shapeType = ctrl.shape_type || 'rectangle';
+      wrap.dataset.width = ctrl.width || 0;
+      wrap.dataset.height = ctrl.height || 0;
+
+      let inner = '';
+      switch (ctrl.shape_type) {
+        case 'line':
+          inner = `<line x1="0" y1="0" x2="${svgW}" y2="${svgH}" stroke="#333" stroke-width="1"/>`;
+          break;
+        case 'ellipse':
+          inner = `<ellipse cx="${svgW/2}" cy="${svgH/2}" rx="${svgW/2}" ry="${svgH/2}" fill="none" stroke="#333" stroke-width="1"/>`;
+          break;
+        case 'polygon':
+          inner = `<rect x="0" y="0" width="${svgW}" height="${svgH}" fill="none" stroke="#333" stroke-width="1"/>`;
+          break;
+        case 'curve':
+          inner = `<path d="M0,${svgH} Q${svgW/2},0 ${svgW},${svgH}" fill="none" stroke="#333" stroke-width="1"/>`;
+          break;
+        case 'rectangle':
+        default:
+          inner = `<rect x="0" y="0" width="${svgW}" height="${svgH}" fill="none" stroke="#333" stroke-width="1"/>`;
+          break;
+      }
+      const svgNs = 'http://www.w3.org/2000/svg';
+      wrap.innerHTML = `<svg xmlns="${svgNs}" width="${svgW.toFixed(1)}mm" height="${svgH.toFixed(1)}mm" viewBox="0 0 ${svgW} ${svgH}">${inner}</svg>`;
+      return wrap;
+    }
+
     // ── Serialize DOM → EditorDoc ──
     function serializeDocument() {
       const doc = JSON.parse(JSON.stringify(editorDoc));
@@ -1160,6 +1206,13 @@
           controls.push({
             type: 'picture',
             bin_data_id: parseInt(child.dataset.binDataId || '0'),
+            width: parseInt(child.dataset.width || '0'),
+            height: parseInt(child.dataset.height || '0'),
+          });
+        } else if (child.classList && child.classList.contains('hwp-shape')) {
+          controls.push({
+            type: 'shape',
+            shape_type: child.dataset.shapeType || 'rectangle',
             width: parseInt(child.dataset.width || '0'),
             height: parseInt(child.dataset.height || '0'),
           });

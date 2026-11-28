@@ -10,6 +10,8 @@ use super::Paragraph;
 pub enum Control {
     Table(Table),
     Picture(ShapeObject),
+    /// Non-picture drawing shapes (line, rectangle, ellipse, etc.)
+    ShapeObject(ShapeObject),
     Equation(Equation),
     Field(Field),
     Bookmark(Bookmark),

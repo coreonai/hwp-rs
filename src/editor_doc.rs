@@ -107,6 +107,12 @@ pub enum EditorControl {
         number: u16,
         text: String,
     },
+    #[serde(rename = "shape")]
+    Shape {
+        shape_type: String,
+        width: u32,
+        height: u32,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -318,6 +324,29 @@ fn convert_control(ctrl: &Control, di: &DocInfo) -> Option<EditorControl> {
                 text: text.clone(),
             })
         }
+        Control::ShapeObject(shape) => {
+            let (shape_type, width, height) = match shape {
+                ShapeObject::Line { x0, y0, x1, y1 } => {
+                    ("line".to_string(), (x1 - x0).unsigned_abs(), (y1 - y0).unsigned_abs())
+                }
+                ShapeObject::Rectangle { width, height, .. } => ("rectangle".to_string(), *width, *height),
+                ShapeObject::Ellipse { width, height, .. } => ("ellipse".to_string(), *width, *height),
+                ShapeObject::Polygon { points } => {
+                    let (mut max_x, mut max_y) = (0i32, 0i32);
+                    for &(x, y) in points { max_x = max_x.max(x); max_y = max_y.max(y); }
+                    ("polygon".to_string(), max_x as u32, max_y as u32)
+                }
+                ShapeObject::Curve { points } => {
+                    let (mut max_x, mut max_y) = (0i32, 0i32);
+                    for &(x, y) in points { max_x = max_x.max(x); max_y = max_y.max(y); }
+                    ("curve".to_string(), max_x as u32, max_y as u32)
+                }
+                ShapeObject::Ole { width, height, .. } => ("ole".to_string(), *width, *height),
+                ShapeObject::Container { .. } => ("container".to_string(), 0, 0),
+                ShapeObject::Picture { width, height, .. } => ("picture".to_string(), *width, *height),
+            };
+            Some(EditorControl::Shape { shape_type, width, height })
+        }
         Control::FootnoteEndnote(fn_en) => {
             let text = fn_en
                 .paragraphs
@@ -459,6 +488,18 @@ fn rebuild_control(ec: &EditorControl) -> Option<Control> {
                 url: url.clone(),
                 text: text.clone(),
             }))
+        }
+        EditorControl::Shape { shape_type, width, height } => {
+            let shape = match shape_type.as_str() {
+                "line" => ShapeObject::Line { x0: 0, y0: 0, x1: *width as i32, y1: *height as i32 },
+                "rectangle" => ShapeObject::Rectangle { x: 0, y: 0, width: *width, height: *height, round_rate: 0 },
+                "ellipse" => ShapeObject::Ellipse { x: 0, y: 0, width: *width, height: *height },
+                "polygon" => ShapeObject::Polygon { points: vec![(0,0), (*width as i32, 0), (*width as i32, *height as i32), (0, *height as i32)] },
+                "curve" => ShapeObject::Curve { points: vec![(0,0), (*width as i32 / 2, *height as i32), (*width as i32, 0)] },
+                "ole" => ShapeObject::Ole { bin_data_id: 0, x: 0, y: 0, width: *width, height: *height },
+                _ => ShapeObject::Rectangle { x: 0, y: 0, width: *width, height: *height, round_rate: 0 },
+            };
+            Some(Control::ShapeObject(shape))
         }
         EditorControl::Footnote {
             is_endnote,

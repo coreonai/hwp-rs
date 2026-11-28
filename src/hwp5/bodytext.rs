@@ -91,6 +91,9 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                 }
             }
             TAG_PARA_HEADER => {
+                // Flush pending non-picture shape before moving to next paragraph
+                flush_non_picture_gso(&mut gso_state, &mut current_para);
+
                 // If we were inside a footnote and this paragraph is at the
                 // body level (level <= ctrl level), the footnote content is done.
                 if let Some(ref fs) = footnote_state {
@@ -157,7 +160,8 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                 }
             }
             TAG_CTRL_HEADER => {
-                gso_state = None; // Reset GSO state on any new ctrl header
+                // Flush pending non-picture shape before starting a new control
+                flush_non_picture_gso(&mut gso_state, &mut current_para);
                 if let Some(ref mut para) = current_para {
                     if record.payload.len() >= 4 {
                         let ctrl_id = u32::from_le_bytes([
@@ -185,7 +189,7 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                                 ])
                             } else { 0 };
                             gso_state = Some(GsoBuildState {
-                                is_picture: false,
+                                shape_type: 0,
                                 width,
                                 height,
                             });
@@ -263,18 +267,16 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                 }
             }
             TAG_SHAPE_COMPONENT => {
-                // Check if this is a picture shape component ("$pic" type)
+                // Detect shape type from first 4 bytes of SHAPE_COMPONENT
                 if let Some(ref mut gso) = gso_state {
-                    if record.payload.len() >= 28 {
-                        // Shape type at bytes 0-3: "$pic" = [0x24, 0x70, 0x69, 0x63]
-                        let shape_type = u32::from_le_bytes([
+                    if record.payload.len() >= 4 {
+                        let st = u32::from_le_bytes([
                             record.payload[0], record.payload[1],
                             record.payload[2], record.payload[3],
                         ]);
-                        // "cip$" bytes [0x63,0x69,0x70,0x24] as u32 LE = 0x24706963
-                        if shape_type == 0x24706963 {
-                            gso.is_picture = true;
-                            // Update width/height from shape component (bytes 20-27)
+                        gso.shape_type = st;
+                        // Update width/height from bytes 20-27 when available
+                        if record.payload.len() >= 28 {
                             gso.width = u32::from_le_bytes([
                                 record.payload[20], record.payload[21],
                                 record.payload[22], record.payload[23],
@@ -290,7 +292,7 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
             TAG_SHAPE_COMPONENT_PICTURE | TAG_SHAPE_COMPONENT_PICTURE_ALT => {
                 // Picture sub-record — extract bin_data_id
                 if let Some(ref gso) = gso_state {
-                    if gso.is_picture {
+                    if gso.shape_type == 0x24706963 { // $pic
                         if let Some(ref mut para) = current_para {
                             if let Some(pic) = parse_picture_shape(
                                 &record.payload,
@@ -313,6 +315,9 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
         }
         i += 1;
     }
+
+    // Flush any remaining non-picture shape at end of section
+    flush_non_picture_gso(&mut gso_state, &mut current_para);
 
     // Finalize any open footnote
     if let Some(mut fs) = footnote_state.take() {
@@ -364,11 +369,73 @@ struct FootnoteBuildState {
     ctrl_level: u16,
 }
 
-/// State for building a GSO (GeneralShapeObject) picture control.
+/// State for building a GSO (GeneralShapeObject) control.
 struct GsoBuildState {
-    is_picture: bool,
+    /// Shape type tag from TAG_SHAPE_COMPONENT (e.g. 0x24706963 for `$pic`).
+    /// 0 means not yet identified.
+    shape_type: u32,
     width: u32,
     height: u32,
+}
+
+/// If gso_state holds a non-picture shape, create the appropriate ShapeObject
+/// and push it onto the paragraph's controls, then clear gso_state.
+fn flush_non_picture_gso(
+    gso_state: &mut Option<GsoBuildState>,
+    current_para: &mut Option<Paragraph>,
+) {
+    if let Some(ref gso) = *gso_state {
+        // Skip $pic — those are handled by TAG_SHAPE_COMPONENT_PICTURE
+        if gso.shape_type == 0x24706963 || gso.shape_type == 0 {
+            return;
+        }
+        if let Some(ref mut para) = *current_para {
+            let shape = match gso.shape_type {
+                0x246C696E => ShapeObject::Line { // $lin
+                    x0: 0, y0: 0,
+                    x1: gso.width as i32, y1: gso.height as i32,
+                },
+                0x24726563 => ShapeObject::Rectangle { // $rec
+                    x: 0, y: 0,
+                    width: gso.width, height: gso.height,
+                    round_rate: 0,
+                },
+                0x24656C6C => ShapeObject::Ellipse { // $ell
+                    x: 0, y: 0,
+                    width: gso.width, height: gso.height,
+                },
+                0x24706F6C => ShapeObject::Polygon { // $pol
+                    points: vec![
+                        (0, 0),
+                        (gso.width as i32, 0),
+                        (gso.width as i32, gso.height as i32),
+                        (0, gso.height as i32),
+                    ],
+                },
+                0x24637572 => ShapeObject::Curve { // $cur
+                    points: vec![
+                        (0, 0),
+                        (gso.width as i32 / 2, gso.height as i32),
+                        (gso.width as i32, 0),
+                    ],
+                },
+                0x246F6C65 => ShapeObject::Ole { // $ole
+                    bin_data_id: 0, x: 0, y: 0,
+                    width: gso.width, height: gso.height,
+                },
+                0x24636F6E => ShapeObject::Container { // $con
+                    children: vec![],
+                },
+                _ => ShapeObject::Rectangle {
+                    x: 0, y: 0,
+                    width: gso.width, height: gso.height,
+                    round_rate: 0,
+                },
+            };
+            para.controls.push(Control::ShapeObject(shape));
+        }
+        *gso_state = None;
+    }
 }
 
 fn push_paragraph(
