@@ -25,8 +25,7 @@ const TAG_CTRL_HEADER: u16 = 71;     // HWPTAG_CTRL_HEADER
 const TAG_LIST_HEADER: u16 = 72;     // HWPTAG_LIST_HEADER
 const TAG_PAGE_DEF: u16 = 73;        // HWPTAG_PAGE_DEF
 const TAG_SHAPE_COMPONENT: u16 = 76; // HWPTAG_SHAPE_COMPONENT
-const TAG_TABLE: u16 = 78;           // HWPTAG_TABLE
-const TAG_CELL: u16 = 79;            // HWPTAG_CELL
+const TAG_TABLE: u16 = 77;           // HWPTAG_TABLE (HWPTAG_BEGIN + 61)
 const TAG_SHAPE_COMPONENT_PICTURE: u16 = 85; // HWPTAG_BEGIN + 69
 #[allow(dead_code)]
 const TAG_SHAPE_COMPONENT_PICTURE_ALT: u16 = 89; // HWPTAG_BEGIN + 73 (alternate)
@@ -74,6 +73,7 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
 
     // Table parsing state
     let mut table_stack: Vec<TableBuildState> = Vec::new();
+    let mut table_ctrl_level: Option<u16> = None;
     // GSO (picture) parsing state
     let mut gso_state: Option<GsoBuildState> = None;
     // Position map from most recent PARA_TEXT (u16 stream index → text char index)
@@ -93,6 +93,24 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
             TAG_PARA_HEADER => {
                 // Flush pending non-picture shape before moving to next paragraph
                 flush_non_picture_gso(&mut gso_state, &mut current_para);
+
+                // If we were inside a table and this paragraph is at the body
+                // level (level <= ctrl level), the table content is done.
+                while let Some(tbs) = table_stack.last() {
+                    if record.header.level <= tbs.ctrl_level {
+                        // Finalize table: flush current para into the table first
+                        if let Some(para) = current_para.take() {
+                            push_paragraph(&mut paragraphs, &mut table_stack, para);
+                        }
+                        // Pop completed table and attach to previous paragraph
+                        let tbs = table_stack.pop().unwrap();
+                        let mut tbl_para = Paragraph::default();
+                        tbl_para.controls.push(Control::Table(tbs.table));
+                        paragraphs.push(tbl_para);
+                    } else {
+                        break;
+                    }
+                }
 
                 // If we were inside a footnote and this paragraph is at the
                 // body level (level <= ctrl level), the footnote content is done.
@@ -171,8 +189,9 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                             record.payload[3],
                         ]);
                         // "tbl " = table control
-                        if ctrl_id == u32::from_le_bytes(*b"tbl ") {
-                            // Table detected — we'll collect it from TAG_TABLE
+                        if ctrl_id == u32::from_le_bytes(*b" lbt") {
+                            // Table detected — store ctrl level; table data comes from TAG_TABLE
+                            table_ctrl_level = Some(record.header.level);
                         } else if ctrl_id == u32::from_le_bytes(*b" osg") {
                             // GSO (GeneralShapeObject) — picture, drawing, etc.
                             // Width/height from CTRL_HEADER at bytes 16-23
@@ -252,18 +271,12 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
             }
             TAG_TABLE => {
                 if let Ok(table) = parse_table_record(&record.payload) {
+                    let level = table_ctrl_level.take().unwrap_or(record.header.level);
                     table_stack.push(TableBuildState {
                         table,
                         cells_collected: 0,
+                        ctrl_level: level,
                     });
-                }
-            }
-            TAG_CELL => {
-                if let Some(tbs) = table_stack.last_mut() {
-                    if let Ok(cell) = parse_cell_record(&record.payload) {
-                        tbs.table.cells.push(cell);
-                        tbs.cells_collected += 1;
-                    }
                 }
             }
             TAG_SHAPE_COMPONENT => {
@@ -307,7 +320,16 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                 }
             }
             TAG_LIST_HEADER => {
-                // List header for cell content — skip for now
+                // Inside a table, LIST_HEADER records after TAG_TABLE are cell definitions.
+                // Cell data starts at offset 8 (after 2-byte para_count + 4-byte properties + 2 extra bytes).
+                if !table_stack.is_empty() && record.payload.len() >= 30 {
+                    if let Ok(cell) = parse_cell_from_list_header(&record.payload) {
+                        if let Some(tbs) = table_stack.last_mut() {
+                            tbs.table.cells.push(cell);
+                            tbs.cells_collected += 1;
+                        }
+                    }
+                }
             }
             _ => {
                 // Other tags: line seg, range tag, shapes, etc.
@@ -356,6 +378,8 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
 struct TableBuildState {
     table: Table,
     cells_collected: u32,
+    /// Record nesting level of the CTRL_HEADER that started this table.
+    ctrl_level: u16,
 }
 
 /// State for building a footnote/endnote from HWP5 records.
@@ -737,6 +761,15 @@ fn scan_payload_for_url(data: &[u8]) -> Option<crate::model::control::Field> {
         url: String::new(),
         text: String::new(),
     })
+}
+
+/// Parse cell data from a LIST_HEADER record payload.
+/// Layout: 2-byte para_count + 4-byte properties + 2 extra bytes, then cell fields.
+fn parse_cell_from_list_header(data: &[u8]) -> Result<Cell> {
+    if data.len() < 30 {
+        return Ok(Cell::default());
+    }
+    parse_cell_record(&data[8..])
 }
 
 fn parse_cell_record(data: &[u8]) -> Result<Cell> {
