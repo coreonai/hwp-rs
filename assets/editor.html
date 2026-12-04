@@ -116,13 +116,18 @@
       border-collapse: collapse;
       width: 100%;
       margin: 4px 0;
+      table-layout: fixed;
+      font-size: 9pt;
     }
     .hwp-table td, .hwp-table th {
-      border: 1px solid #999;
-      padding: 4px 8px;
+      border: 1px solid #000;
+      padding: 0px 1px;
       vertical-align: middle;
-      min-width: 20px;
-      min-height: 20px;
+      text-align: center;
+      min-width: 2px;
+      overflow: hidden;
+      word-wrap: break-word;
+      font-size: 8pt;
       cursor: default;
       user-select: none;
     }
@@ -136,6 +141,17 @@
       background: #fffdf0;
       cursor: text;
       user-select: text;
+    }
+    /* Reset paragraph styles inside table cells — prevent margins/indents from hiding text */
+    .hwp-table .hwp-para {
+      margin: 0 !important;
+      text-indent: 0 !important;
+      padding: 0;
+      line-height: 1.1 !important;
+      white-space: normal;
+      word-break: break-all;
+      font-size: inherit !important;
+      font-weight: inherit !important;
     }
     .hwp-table td.cell-selected, .hwp-table th.cell-selected {
       background: #eff6ff;
@@ -897,7 +913,7 @@
       }
     }
 
-    function renderParagraph(para, csMap, psMap, images) {
+    function renderParagraph(para, csMap, psMap, images, insideTable) {
       const div = document.createElement('div');
       div.className = 'hwp-para';
       div.dataset.paraShapeId = para.para_shape_id;
@@ -905,16 +921,19 @@
 
       const ps = psMap[para.para_shape_id];
       if (ps) {
-        div.style.textAlign = ps.align || 'left';
-        if (ps.margin_left > 0) div.style.marginLeft = (ps.margin_left * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
-        if (ps.margin_right > 0) div.style.marginRight = (ps.margin_right * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
-        if (ps.indent !== 0) div.style.textIndent = (ps.indent * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
-        if (ps.space_before > 0) div.style.marginTop = (ps.space_before * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
-        if (ps.space_after > 0) div.style.marginBottom = (ps.space_after * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
+        // Inside tables, default to center; outside use para shape alignment
+        div.style.textAlign = insideTable ? 'center' : (ps.align || 'left');
+        if (!insideTable) {
+          if (ps.margin_left > 0) div.style.marginLeft = (ps.margin_left * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
+          if (ps.margin_right > 0) div.style.marginRight = (ps.margin_right * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
+          if (ps.indent !== 0) div.style.textIndent = (ps.indent * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
+          if (ps.space_before > 0) div.style.marginTop = (ps.space_before * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
+          if (ps.space_after > 0) div.style.marginBottom = (ps.space_after * HWP_UNIT_TO_MM).toFixed(2) + 'mm';
+        }
         if (ps.line_spacing > 0) div.style.lineHeight = (ps.line_spacing / 100).toFixed(2);
 
-        // Heading
-        if (ps.heading_type === 1 && ps.heading_level >= 0) {
+        // Heading (skip inside tables)
+        if (!insideTable && ps.heading_type === 1 && ps.heading_level >= 0) {
           const sizes = [24, 20, 17, 15, 13, 12];
           const sz = sizes[Math.min(ps.heading_level, 5)];
           div.style.fontSize = sz + 'pt';
@@ -931,7 +950,7 @@
 
         const cs = csMap[run.char_shape_id];
         if (cs) {
-          applyCharStyle(span, cs);
+          applyCharStyle(span, cs, insideTable);
         }
         div.appendChild(span);
       }
@@ -999,12 +1018,14 @@
       return div;
     }
 
-    function applyCharStyle(el, cs) {
+    function applyCharStyle(el, cs, insideTable) {
       if (cs.font_name) {
         el.style.fontFamily = `"${cs.font_name}", "Noto Sans KR", "Malgun Gothic", sans-serif`;
       }
       if (cs.height_pt) {
-        el.style.fontSize = cs.height_pt + 'pt';
+        // Cap font size inside tables to prevent oversized text
+        const pt = insideTable ? Math.min(cs.height_pt, 10) : cs.height_pt;
+        el.style.fontSize = pt + 'pt';
       }
       if (cs.bold) el.style.fontWeight = 'bold';
       if (cs.italic) el.style.fontStyle = 'italic';
@@ -1039,7 +1060,7 @@
           const td = document.createElement('td');
           td.setAttribute('contenteditable', 'false');
           for (const p of cell.paragraphs) {
-            td.appendChild(renderParagraph(p, csMap, psMap, images));
+            td.appendChild(renderParagraph(p, csMap, psMap, images, true));
           }
           tr.appendChild(td);
         }
@@ -1067,6 +1088,46 @@
         }
       }
 
+      // Infer column widths from cells (prefer col_span=1 cells)
+      const colWidths = new Array(cols).fill(0);
+      for (const cell of ctrl.cells) {
+        if ((cell.col_span || 1) === 1 && cell.width > 0) {
+          if (colWidths[cell.col] === 0) colWidths[cell.col] = cell.width;
+        }
+      }
+      // For unknown columns, distribute merged cell widths
+      for (const cell of ctrl.cells) {
+        const cs = cell.col_span || 1;
+        if (cs <= 1) continue;
+        let unknownCols = [];
+        let knownSum = 0;
+        for (let dc = 0; dc < cs; dc++) {
+          const ci = cell.col + dc;
+          if (ci < cols) {
+            if (colWidths[ci] > 0) knownSum += colWidths[ci];
+            else unknownCols.push(ci);
+          }
+        }
+        if (unknownCols.length > 0) {
+          const remaining = Math.max(0, cell.width - knownSum);
+          const perCol = remaining / unknownCols.length;
+          for (const ci of unknownCols) {
+            if (colWidths[ci] === 0) colWidths[ci] = perCol;
+          }
+        }
+      }
+      // Apply colgroup with percentage widths
+      const totalW = colWidths.reduce((a, b) => a + b, 0);
+      if (totalW > 0) {
+        const colgroup = document.createElement('colgroup');
+        for (let c = 0; c < cols; c++) {
+          const col = document.createElement('col');
+          col.style.width = (colWidths[c] / totalW * 100).toFixed(2) + '%';
+          colgroup.appendChild(col);
+        }
+        table.appendChild(colgroup);
+      }
+
       for (let r = 0; r < rows; r++) {
         const tr = document.createElement('tr');
         for (let c = 0; c < cols; c++) {
@@ -1081,9 +1142,18 @@
             td.dataset.col = cell.col;
             td.dataset.row = cell.row;
 
+            if (cell.height && (cell.row_span || 1) === 1) {
+              td.style.height = (cell.height * 0.00353).toFixed(1) + 'mm';
+            }
+
             for (const p of cell.paragraphs) {
-              const pel = renderParagraph(p, csMap, psMap, images);
+              const pel = renderParagraph(p, csMap, psMap, images, true);
               td.appendChild(pel);
+            }
+            // Full-width header rows get smaller font
+            if ((cell.col_span || 1) >= cols - 1 && r === 0) {
+              td.style.fontSize = '7pt';
+              td.style.lineHeight = '1.1';
             }
           }
           tr.appendChild(td);

@@ -74,6 +74,9 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
     // Table parsing state
     let mut table_stack: Vec<TableBuildState> = Vec::new();
     let mut table_ctrl_level: Option<u16> = None;
+    // When true, we're between CTRL_HEADER "tbl " and TAG_TABLE — paragraphs are caption
+    let mut in_table_caption: bool = false;
+    let mut caption_paragraphs: Vec<Paragraph> = Vec::new();
     // GSO (picture) parsing state
     let mut gso_state: Option<GsoBuildState> = None;
     // Position map from most recent PARA_TEXT (u16 stream index → text char index)
@@ -140,6 +143,9 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                     if footnote_state.is_some() {
                         // Inside footnote — collect into footnote paragraphs
                         footnote_state.as_mut().unwrap().paragraphs.push(para);
+                    } else if in_table_caption {
+                        // Between CTRL_HEADER "tbl " and TAG_TABLE — caption paragraph, discard
+                        caption_paragraphs.push(para);
                     } else {
                         push_paragraph(&mut paragraphs, &mut table_stack, para);
                     }
@@ -192,6 +198,8 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                         if ctrl_id == u32::from_le_bytes(*b" lbt") {
                             // Table detected — store ctrl level; table data comes from TAG_TABLE
                             table_ctrl_level = Some(record.header.level);
+                            in_table_caption = true;
+                            caption_paragraphs.clear();
                         } else if ctrl_id == u32::from_le_bytes(*b" osg") {
                             // GSO (GeneralShapeObject) — picture, drawing, etc.
                             // Width/height from CTRL_HEADER at bytes 16-23
@@ -270,12 +278,14 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                 }
             }
             TAG_TABLE => {
+                in_table_caption = false; // caption phase is over
                 if let Ok(table) = parse_table_record(&record.payload) {
                     let level = table_ctrl_level.take().unwrap_or(record.header.level);
                     table_stack.push(TableBuildState {
                         table,
                         cells_collected: 0,
                         ctrl_level: level,
+                        cell_para_remaining: 0,
                     });
                 }
             }
@@ -323,10 +333,13 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                 // Inside a table, LIST_HEADER records after TAG_TABLE are cell definitions.
                 // Cell data starts at offset 8 (after 2-byte para_count + 4-byte properties + 2 extra bytes).
                 if !table_stack.is_empty() && record.payload.len() >= 30 {
+                    // Read para_count from first 2 bytes
+                    let para_count = u16::from_le_bytes([record.payload[0], record.payload[1]]);
                     if let Ok(cell) = parse_cell_from_list_header(&record.payload) {
                         if let Some(tbs) = table_stack.last_mut() {
                             tbs.table.cells.push(cell);
                             tbs.cells_collected += 1;
+                            tbs.cell_para_remaining = para_count;
                         }
                     }
                 }
@@ -380,6 +393,9 @@ struct TableBuildState {
     cells_collected: u32,
     /// Record nesting level of the CTRL_HEADER that started this table.
     ctrl_level: u16,
+    /// How many paragraphs the current (last) cell still expects.
+    /// When 0, no more paragraphs should be added to the current cell.
+    cell_para_remaining: u16,
 }
 
 /// State for building a footnote/endnote from HWP5 records.
@@ -468,10 +484,13 @@ fn push_paragraph(
     para: Paragraph,
 ) {
     if let Some(tbs) = table_stack.last_mut() {
-        // If we're inside a table cell, add paragraph to the last cell
-        if let Some(cell) = tbs.table.cells.last_mut() {
-            cell.paragraphs.push(para);
-            return;
+        // Only add to current cell if it still expects paragraphs
+        if tbs.cell_para_remaining > 0 {
+            if let Some(cell) = tbs.table.cells.last_mut() {
+                cell.paragraphs.push(para);
+                tbs.cell_para_remaining -= 1;
+                return;
+            }
         }
     }
     paragraphs.push(para);

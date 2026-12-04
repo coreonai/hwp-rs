@@ -79,8 +79,11 @@ async fn main() {
     axum::serve(listener, app).await.unwrap();
 }
 
-async fn index_handler() -> Html<&'static str> {
-    Html(include_str!("../../assets/editor.html"))
+async fn index_handler() -> Html<String> {
+    // Dev mode: read from disk for hot-reload; fall back to embedded copy
+    let html = std::fs::read_to_string("assets/editor.html")
+        .unwrap_or_else(|_| include_str!("../../assets/editor.html").to_string());
+    Html(html)
 }
 
 async fn document_handler(State(state): State<Arc<AppState>>) -> Json<EditorDoc> {
