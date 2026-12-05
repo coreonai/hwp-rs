@@ -77,6 +77,8 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
     // When true, we're between CTRL_HEADER "tbl " and TAG_TABLE — paragraphs are caption
     let mut in_table_caption: bool = false;
     let mut caption_paragraphs: Vec<Paragraph> = Vec::new();
+    // The paragraph that hosts the table control (contains the anchor char 0x000B)
+    let mut table_host_para: Option<Paragraph> = None;
     // GSO (picture) parsing state
     let mut gso_state: Option<GsoBuildState> = None;
     // Position map from most recent PARA_TEXT (u16 stream index → text char index)
@@ -105,11 +107,11 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                         if let Some(para) = current_para.take() {
                             push_paragraph(&mut paragraphs, &mut table_stack, para);
                         }
-                        // Pop completed table and attach to previous paragraph
+                        // Pop completed table and merge into host paragraph
                         let tbs = table_stack.pop().unwrap();
-                        let mut tbl_para = Paragraph::default();
-                        tbl_para.controls.push(Control::Table(tbs.table));
-                        paragraphs.push(tbl_para);
+                        let mut host = table_host_para.take().unwrap_or_default();
+                        host.controls.push(Control::Table(tbs.table));
+                        paragraphs.push(host);
                     } else {
                         break;
                     }
@@ -200,6 +202,8 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                             table_ctrl_level = Some(record.header.level);
                             in_table_caption = true;
                             caption_paragraphs.clear();
+                            // Save current paragraph as the host (it contains the table anchor)
+                            table_host_para = current_para.take();
                         } else if ctrl_id == u32::from_le_bytes(*b" osg") {
                             // GSO (GeneralShapeObject) — picture, drawing, etc.
                             // Width/height from CTRL_HEADER at bytes 16-23
@@ -278,6 +282,12 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                 }
             }
             TAG_TABLE => {
+                // Flush any pending caption paragraph before switching to cell mode
+                if in_table_caption {
+                    if let Some(para) = current_para.take() {
+                        caption_paragraphs.push(para);
+                    }
+                }
                 in_table_caption = false; // caption phase is over
                 if let Ok(table) = parse_table_record(&record.payload) {
                     let level = table_ctrl_level.take().unwrap_or(record.header.level);
@@ -333,6 +343,10 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                 // Inside a table, LIST_HEADER records after TAG_TABLE are cell definitions.
                 // Cell data starts at offset 8 (after 2-byte para_count + 4-byte properties + 2 extra bytes).
                 if !table_stack.is_empty() && record.payload.len() >= 30 {
+                    // Flush current paragraph into the previous cell before starting a new cell
+                    if let Some(para) = current_para.take() {
+                        push_paragraph(&mut paragraphs, &mut table_stack, para);
+                    }
                     // Read para_count from first 2 bytes
                     let para_count = u16::from_le_bytes([record.payload[0], record.payload[1]]);
                     if let Ok(cell) = parse_cell_from_list_header(&record.payload) {
@@ -378,10 +392,9 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
 
     // Flush remaining tables
     while let Some(tbs) = table_stack.pop() {
-        // Orphan table — attach to section as a control on a synthetic paragraph
-        let mut para = Paragraph::default();
-        para.controls.push(Control::Table(tbs.table));
-        paragraphs.push(para);
+        let mut host = table_host_para.take().unwrap_or_default();
+        host.controls.push(Control::Table(tbs.table));
+        paragraphs.push(host);
     }
 
     section.paragraphs = paragraphs;

@@ -124,6 +124,32 @@ pub struct EditorTableCell {
     pub width: u32,
     pub height: u32,
     pub paragraphs: Vec<EditorParagraph>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin: Option<EditorCellMargin>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bg_color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub borders: Option<EditorCellBorders>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditorCellMargin {
+    pub left: u16,
+    pub right: u16,
+    pub top: u16,
+    pub bottom: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditorCellBorders {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub left: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub right: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub top: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -365,6 +391,67 @@ fn convert_control(ctrl: &Control, di: &DocInfo) -> Option<EditorControl> {
 }
 
 fn convert_cell(cell: &Cell, di: &DocInfo) -> EditorTableCell {
+    // Resolve border_fill to bg_color and border widths
+    let bf = if cell.border_fill_id > 0 {
+        di.border_fills
+            .iter()
+            .find(|b| b.id == cell.border_fill_id)
+    } else {
+        None
+    };
+
+    let bg_color = bf.and_then(|b| {
+        b.fill_color.map(|c| {
+            if c == 0 || c == 0xFFFFFFFF {
+                "none".to_string()
+            } else {
+                // HWP5 stores colors as 0x00BBGGRR — swap R and B for CSS
+                let r = c & 0xFF;
+                let g = (c >> 8) & 0xFF;
+                let b = (c >> 16) & 0xFF;
+                format!("#{:02X}{:02X}{:02X}", r, g, b)
+            }
+        })
+    });
+
+    let borders = bf.map(|b| {
+        let border_css = |btype: u8, w: u8| -> Option<String> {
+            // border_type 0 = NONE → no border
+            if btype == 0 {
+                return Some("none".to_string());
+            }
+            match w {
+                0 => Some("0.1mm".to_string()),  // hairline
+                1 => Some("0.12mm".to_string()),
+                2 => Some("0.12mm".to_string()),
+                3 => Some("0.15mm".to_string()),
+                4 => Some("0.2mm".to_string()),
+                5 => Some("0.25mm".to_string()),
+                6 => Some("0.4mm".to_string()),
+                7 => Some("0.5mm".to_string()),
+                8 => Some("0.7mm".to_string()),
+                _ => Some("1.0mm".to_string()),
+            }
+        };
+        EditorCellBorders {
+            left: border_css(b.border_type_left, b.border_width_left),
+            right: border_css(b.border_type_right, b.border_width_right),
+            top: border_css(b.border_type_top, b.border_width_top),
+            bottom: border_css(b.border_type_bottom, b.border_width_bottom),
+        }
+    });
+
+    let margin = if cell.padding != [0; 4] {
+        Some(EditorCellMargin {
+            left: cell.padding[0],
+            right: cell.padding[1],
+            top: cell.padding[2],
+            bottom: cell.padding[3],
+        })
+    } else {
+        None
+    };
+
     EditorTableCell {
         col: cell.col_addr,
         row: cell.row_addr,
@@ -377,6 +464,9 @@ fn convert_cell(cell: &Cell, di: &DocInfo) -> EditorTableCell {
             .iter()
             .map(|p| convert_paragraph(p, di))
             .collect(),
+        margin,
+        bg_color,
+        borders,
     }
 }
 
@@ -529,6 +619,11 @@ fn rebuild_control(ec: &EditorControl) -> Option<Control> {
 }
 
 fn rebuild_cell(ec: &EditorTableCell) -> Cell {
+    let padding = ec
+        .margin
+        .as_ref()
+        .map(|m| [m.left, m.right, m.top, m.bottom])
+        .unwrap_or([0; 4]);
     Cell {
         col_addr: ec.col,
         row_addr: ec.row,
@@ -536,7 +631,7 @@ fn rebuild_cell(ec: &EditorTableCell) -> Cell {
         row_span: ec.row_span,
         width: ec.width,
         height: ec.height,
-        padding: [0; 4],
+        padding,
         border_fill_id: 0,
         paragraphs: ec.paragraphs.iter().map(rebuild_paragraph).collect(),
     }

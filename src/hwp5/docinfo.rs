@@ -78,7 +78,9 @@ fn parse_doc_info_records(records: &[Record]) -> Result<DocInfo> {
                 }
             }
             TAG_BORDER_FILL => {
-                if let Ok(bf) = parse_border_fill(&record.payload) {
+                if let Ok(mut bf) = parse_border_fill(&record.payload) {
+                    // BorderFill IDs are 1-based in HWP5
+                    bf.id = (info.border_fills.len() + 1) as u16;
                     info.border_fills.push(bf);
                 }
             }
@@ -386,16 +388,65 @@ fn parse_para_shape(data: &[u8]) -> Result<ParaShape> {
 }
 
 fn parse_border_fill(data: &[u8]) -> Result<BorderFill> {
-    // Minimal parse — just create a default
     let mut bf = BorderFill::default();
-    if data.len() >= 2 {
-        let mut c = Cursor::new(data);
-        // Flags
-        let _flags = c.read_u16::<LittleEndian>()?;
-        // Full parsing of border types, widths, colors would follow
-        // but we keep it minimal for now
+    if data.len() < 2 {
+        return Ok(bf);
     }
-    bf.id = 0;
+    let mut c = Cursor::new(data);
+
+    // 2 bytes: flags (3D, shadow, slash/backslash info)
+    let _flags = c.read_u16::<LittleEndian>()?;
+
+    // 4 borders: left, right, top, bottom
+    // Each: 1-byte type, 1-byte width, 4-byte color (RGB, little-endian)
+    let read_border =
+        |c: &mut Cursor<&[u8]>| -> std::result::Result<(u8, u8, u32), std::io::Error> {
+            let btype = c.read_u8()?;
+            let bwidth = c.read_u8()?;
+            let bcolor = c.read_u32::<LittleEndian>()?;
+            Ok((btype, bwidth, bcolor))
+        };
+
+    if let Ok((t, w, clr)) = read_border(&mut c) {
+        bf.border_type_left = t;
+        bf.border_width_left = w;
+        bf.border_color_left = clr;
+    }
+    if let Ok((t, w, clr)) = read_border(&mut c) {
+        bf.border_type_right = t;
+        bf.border_width_right = w;
+        bf.border_color_right = clr;
+    }
+    if let Ok((t, w, clr)) = read_border(&mut c) {
+        bf.border_type_top = t;
+        bf.border_width_top = w;
+        bf.border_color_top = clr;
+    }
+    if let Ok((t, w, clr)) = read_border(&mut c) {
+        bf.border_type_bottom = t;
+        bf.border_width_bottom = w;
+        bf.border_color_bottom = clr;
+    }
+
+    // Diagonal border: 1-byte type, 1-byte width, 4-byte color
+    let _diagonal = read_border(&mut c);
+
+    // Fill type: 4 bytes
+    if (c.position() as usize) + 4 <= data.len() {
+        let fill_type = c.read_u32::<LittleEndian>().unwrap_or(0);
+        // Bit 0: solid fill
+        if fill_type & 1 != 0 {
+            // Solid fill: 4-byte face color, 4-byte hatch color, 2-byte hatch style
+            if (c.position() as usize) + 4 <= data.len() {
+                let face_color = c.read_u32::<LittleEndian>().unwrap_or(0);
+                // 0xFFFFFFFF = no fill / transparent
+                if face_color != 0xFFFFFFFF {
+                    bf.fill_color = Some(face_color);
+                }
+            }
+        }
+    }
+
     Ok(bf)
 }
 
