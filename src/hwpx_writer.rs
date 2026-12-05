@@ -243,15 +243,15 @@ fn write_border_fills<W: Write>(xw: &mut Writer<W>, di: &DocInfo) -> crate::Resu
         xw.write_event(Event::Start(el))?;
 
         // borders
-        for (name, btype, color) in [
-            ("hh:leftBorder", fill.border_type_left, fill.border_color_left),
-            ("hh:rightBorder", fill.border_type_right, fill.border_color_right),
-            ("hh:topBorder", fill.border_type_top, fill.border_color_top),
-            ("hh:bottomBorder", fill.border_type_bottom, fill.border_color_bottom),
+        for (name, btype, bwidth, color) in [
+            ("hh:leftBorder", fill.border_type_left, fill.border_width_left, fill.border_color_left),
+            ("hh:rightBorder", fill.border_type_right, fill.border_width_right, fill.border_color_right),
+            ("hh:topBorder", fill.border_type_top, fill.border_width_top, fill.border_color_top),
+            ("hh:bottomBorder", fill.border_type_bottom, fill.border_width_bottom, fill.border_color_bottom),
         ] {
             let mut b = BytesStart::new(name);
             b.push_attribute(("type", border_type_str(btype)));
-            b.push_attribute(("width", "0.1 mm"));
+            b.push_attribute(("width", border_width_str(bwidth)));
             b.push_attribute(("color", &*format!("#{:06X}", color)));
             xw.write_event(Event::Empty(b))?;
         }
@@ -286,6 +286,21 @@ fn border_type_str(t: u8) -> &'static str {
         7 => "CIRCLE",
         8 => "DOUBLE_SLIM",
         _ => "NONE",
+    }
+}
+
+fn border_width_str(w: u8) -> &'static str {
+    match w {
+        0 => "0.1 mm",
+        1 => "0.12 mm",
+        2 => "0.12 mm",
+        3 => "0.15 mm",
+        4 => "0.2 mm",
+        5 => "0.25 mm",
+        6 => "0.4 mm",
+        7 => "0.5 mm",
+        8 => "0.7 mm",
+        _ => "1.0 mm",
     }
 }
 
@@ -588,6 +603,20 @@ fn write_table<W: Write>(xw: &mut Writer<W>, table: &Table, di: &DocInfo) -> cra
         }
 
         xw.write_event(Event::End(BytesEnd::new("hp:tr")))?;
+    }
+
+    // Caption
+    if !table.caption.is_empty() {
+        xw.write_event(Event::Start(BytesStart::new("hp:caption")))?;
+        let mut sl = BytesStart::new("hp:subList");
+        sl.push_attribute(("textDirection", "HORIZONTAL"));
+        sl.push_attribute(("vertAlign", "CENTER"));
+        xw.write_event(Event::Start(sl))?;
+        for para in &table.caption {
+            write_paragraph(xw, para, di, &Section::default(), false)?;
+        }
+        xw.write_event(Event::End(BytesEnd::new("hp:subList")))?;
+        xw.write_event(Event::End(BytesEnd::new("hp:caption")))?;
     }
 
     xw.write_event(Event::End(BytesEnd::new("hp:tbl")))?;

@@ -13,6 +13,8 @@ pub struct Table {
     pub cell_spacing: u16,
     /// Left/right/top/bottom padding.
     pub padding: [u16; 4],
+    /// Caption paragraphs (displayed below or above the table).
+    pub caption: Vec<Paragraph>,
 }
 
 /// A single cell in a table.

@@ -88,6 +88,8 @@ pub enum EditorControl {
         rows: u16,
         cols: u16,
         cells: Vec<EditorTableCell>,
+        #[serde(skip_serializing_if = "Vec::is_empty", default)]
+        caption: Vec<EditorParagraph>,
     },
     #[serde(rename = "picture")]
     Picture {
@@ -334,6 +336,11 @@ fn convert_control(ctrl: &Control, di: &DocInfo) -> Option<EditorControl> {
                 .iter()
                 .map(|c| convert_cell(c, di))
                 .collect(),
+            caption: table
+                .caption
+                .iter()
+                .map(|p| convert_paragraph(p, di))
+                .collect(),
         }),
         Control::Picture(shape) => picture_info(shape).map(|(id, w, h)| EditorControl::Picture {
             bin_data_id: id,
@@ -539,7 +546,7 @@ fn rebuild_paragraph(ep: &EditorParagraph) -> Paragraph {
 
 fn rebuild_control(ec: &EditorControl) -> Option<Control> {
     match ec {
-        EditorControl::Table { rows, cols, cells } => {
+        EditorControl::Table { rows, cols, cells, caption } => {
             let table = Table {
                 rows: *rows,
                 cols: *cols,
@@ -547,6 +554,7 @@ fn rebuild_control(ec: &EditorControl) -> Option<Control> {
                 cells: cells.iter().map(rebuild_cell).collect(),
                 cell_spacing: 0,
                 padding: [0; 4],
+                caption: caption.iter().map(rebuild_paragraph).collect(),
             };
             Some(Control::Table(table))
         }

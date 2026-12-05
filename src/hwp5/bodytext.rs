@@ -108,7 +108,8 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                             push_paragraph(&mut paragraphs, &mut table_stack, para);
                         }
                         // Pop completed table and merge into host paragraph
-                        let tbs = table_stack.pop().unwrap();
+                        let mut tbs = table_stack.pop().unwrap();
+                        tbs.table.caption = std::mem::take(&mut caption_paragraphs);
                         let mut host = table_host_para.take().unwrap_or_default();
                         host.controls.push(Control::Table(tbs.table));
                         paragraphs.push(host);
@@ -391,7 +392,8 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
     }
 
     // Flush remaining tables
-    while let Some(tbs) = table_stack.pop() {
+    while let Some(mut tbs) = table_stack.pop() {
+        tbs.table.caption = std::mem::take(&mut caption_paragraphs);
         let mut host = table_host_para.take().unwrap_or_default();
         host.controls.push(Control::Table(tbs.table));
         paragraphs.push(host);
@@ -917,5 +919,60 @@ mod tests {
         assert_eq!(pd.width, 59528);
         assert_eq!(pd.height, 84188);
         assert!(!pd.landscape);
+    }
+
+    #[test]
+    fn test_parse_table_record() {
+        use byteorder::WriteBytesExt;
+        let mut data = Vec::new();
+        data.extend_from_slice(&0u32.to_le_bytes()); // flags
+        data.extend_from_slice(&17u16.to_le_bytes()); // rows
+        data.extend_from_slice(&19u16.to_le_bytes()); // cols
+        data.extend_from_slice(&0u16.to_le_bytes()); // cell_spacing
+        for _ in 0..4 {
+            data.extend_from_slice(&141u16.to_le_bytes()); // padding
+        }
+
+        let table = parse_table_record(&data).unwrap();
+        assert_eq!(table.rows, 17);
+        assert_eq!(table.cols, 19);
+        assert_eq!(table.cell_spacing, 0);
+        assert_eq!(table.padding, [141, 141, 141, 141]);
+    }
+
+    #[test]
+    fn test_push_paragraph_into_cell() {
+        let mut paragraphs = Vec::new();
+        let mut table_stack = vec![TableBuildState {
+            table: Table {
+                rows: 1,
+                cols: 1,
+                cells: vec![Cell::default()],
+                ..Table::default()
+            },
+            cells_collected: 1,
+            ctrl_level: 1,
+            cell_para_remaining: 2,
+        }];
+
+        // Push first paragraph — should go into cell
+        let p1 = Paragraph { text: "first".into(), ..Paragraph::default() };
+        push_paragraph(&mut paragraphs, &mut table_stack, p1);
+        assert_eq!(table_stack[0].cell_para_remaining, 1);
+        assert_eq!(table_stack[0].table.cells[0].paragraphs.len(), 1);
+        assert_eq!(table_stack[0].table.cells[0].paragraphs[0].text, "first");
+
+        // Push second paragraph — should go into cell (remaining becomes 0)
+        let p2 = Paragraph { text: "second".into(), ..Paragraph::default() };
+        push_paragraph(&mut paragraphs, &mut table_stack, p2);
+        assert_eq!(table_stack[0].cell_para_remaining, 0);
+        assert_eq!(table_stack[0].table.cells[0].paragraphs.len(), 2);
+
+        // Push third paragraph — remaining is 0, should go to section paragraphs
+        let p3 = Paragraph { text: "overflow".into(), ..Paragraph::default() };
+        push_paragraph(&mut paragraphs, &mut table_stack, p3);
+        assert_eq!(table_stack[0].table.cells[0].paragraphs.len(), 2); // unchanged
+        assert_eq!(paragraphs.len(), 1);
+        assert_eq!(paragraphs[0].text, "overflow");
     }
 }

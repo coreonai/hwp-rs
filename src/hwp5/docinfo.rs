@@ -516,4 +516,90 @@ mod tests {
         assert_eq!(counts.font_korean, 2);
         assert_eq!(counts.style, 15);
     }
+
+    #[test]
+    fn test_parse_border_fill_solid_borders() {
+        use byteorder::WriteBytesExt;
+        let mut data = Vec::new();
+        // Flags (2 bytes)
+        data.extend_from_slice(&0u16.to_le_bytes());
+        // Left border: type=1 (SOLID), width=6 (0.4mm), color=0x00000000 (black)
+        data.push(1);
+        data.push(6);
+        data.extend_from_slice(&0u32.to_le_bytes());
+        // Right border: type=1, width=1 (0.12mm), color=0x00000000
+        data.push(1);
+        data.push(1);
+        data.extend_from_slice(&0u32.to_le_bytes());
+        // Top border: type=0 (NONE), width=0, color=0
+        data.push(0);
+        data.push(0);
+        data.extend_from_slice(&0u32.to_le_bytes());
+        // Bottom border: type=1, width=2, color=0x000000FF (red in BGR)
+        data.push(1);
+        data.push(2);
+        data.extend_from_slice(&0x000000FFu32.to_le_bytes());
+        // Diagonal border (skipped but must be present)
+        data.push(0);
+        data.push(0);
+        data.extend_from_slice(&0u32.to_le_bytes());
+        // No fill
+        data.extend_from_slice(&0u32.to_le_bytes());
+
+        let bf = parse_border_fill(&data).unwrap();
+        assert_eq!(bf.border_type_left, 1);
+        assert_eq!(bf.border_width_left, 6);
+        assert_eq!(bf.border_type_right, 1);
+        assert_eq!(bf.border_width_right, 1);
+        assert_eq!(bf.border_type_top, 0); // NONE
+        assert_eq!(bf.border_type_bottom, 1);
+        assert_eq!(bf.border_color_bottom, 0x000000FF);
+        assert!(bf.fill_color.is_none());
+    }
+
+    #[test]
+    fn test_parse_border_fill_with_solid_fill() {
+        let mut data = Vec::new();
+        // Flags
+        data.extend_from_slice(&0u16.to_le_bytes());
+        // 4 borders + diagonal (5 × 6 bytes = 30 bytes)
+        for _ in 0..5 {
+            data.push(1); // type SOLID
+            data.push(1); // width 0.12mm
+            data.extend_from_slice(&0u32.to_le_bytes());
+        }
+        // Fill type: bit 0 set = solid fill
+        data.extend_from_slice(&1u32.to_le_bytes());
+        // Face color: 0x00F7E6DF (BGR for #DFE6F7)
+        data.extend_from_slice(&0x00F7E6DFu32.to_le_bytes());
+
+        let bf = parse_border_fill(&data).unwrap();
+        assert_eq!(bf.fill_color, Some(0x00F7E6DF));
+    }
+
+    #[test]
+    fn test_parse_border_fill_transparent_fill() {
+        let mut data = Vec::new();
+        data.extend_from_slice(&0u16.to_le_bytes());
+        for _ in 0..5 {
+            data.push(0);
+            data.push(0);
+            data.extend_from_slice(&0u32.to_le_bytes());
+        }
+        // Fill type: solid
+        data.extend_from_slice(&1u32.to_le_bytes());
+        // Face color: 0xFFFFFFFF = transparent
+        data.extend_from_slice(&0xFFFFFFFFu32.to_le_bytes());
+
+        let bf = parse_border_fill(&data).unwrap();
+        assert!(bf.fill_color.is_none()); // transparent → None
+    }
+
+    #[test]
+    fn test_parse_border_fill_short_data() {
+        // Only 1 byte — should return defaults without error
+        let bf = parse_border_fill(&[0x00]).unwrap();
+        assert_eq!(bf.border_type_left, 0);
+        assert!(bf.fill_color.is_none());
+    }
 }

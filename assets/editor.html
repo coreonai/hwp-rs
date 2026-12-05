@@ -112,6 +112,13 @@
     .hwp-run { /* inherit styles from inline style */ }
 
     /* ── Table styles ── */
+    .hwp-table-wrapper { margin: 4px 0; }
+    .hwp-table-caption {
+      font-size: 9pt;
+      color: #333;
+      margin-top: 2px;
+      line-height: 1.4;
+    }
     .hwp-table {
       border-collapse: collapse;
       width: 100%;
@@ -1181,6 +1188,20 @@
           tr.appendChild(td);
         }
         table.appendChild(tr);
+      }
+
+      // If there's a caption, wrap table + caption in a container
+      if (ctrl.caption && ctrl.caption.length > 0) {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'hwp-table-wrapper';
+        wrapper.appendChild(table);
+        const captionDiv = document.createElement('div');
+        captionDiv.className = 'hwp-table-caption';
+        for (const p of ctrl.caption) {
+          captionDiv.appendChild(renderParagraph(p, csMap, psMap, images, false));
+        }
+        wrapper.appendChild(captionDiv);
+        return wrapper;
       }
 
       return table;
