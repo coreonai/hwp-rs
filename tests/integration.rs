@@ -531,3 +531,100 @@ fn parse_bytes_matches_parse_path() {
         assert_eq!(p1.text, p2.text);
     }
 }
+
+// ──────────────────────────────────────────────────────────────────────
+// Error handling & robustness tests
+// ──────────────────────────────────────────────────────────────────────
+
+#[test]
+fn parse_nonexistent_file_returns_error() {
+    let result = hwp_rs::parse("nonexistent_file.hwp");
+    assert!(result.is_err());
+}
+
+#[test]
+fn parse_empty_file_returns_error() {
+    let tmp = std::env::temp_dir().join("empty_test.hwp");
+    std::fs::write(&tmp, b"").unwrap();
+    let result = hwp_rs::parse(&tmp);
+    std::fs::remove_file(&tmp).ok();
+    assert!(result.is_err());
+}
+
+#[test]
+fn parse_random_bytes_returns_error() {
+    let tmp = std::env::temp_dir().join("random_test.hwp");
+    std::fs::write(&tmp, &[0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x11, 0x22, 0x33]).unwrap();
+    let result = hwp_rs::parse(&tmp);
+    std::fs::remove_file(&tmp).ok();
+    assert!(result.is_err());
+}
+
+#[test]
+fn parse_bytes_empty_returns_error() {
+    let result = hwp_rs::parse_bytes(&[]);
+    assert!(result.is_err());
+}
+
+#[test]
+fn parse_bytes_random_returns_error() {
+    let result = hwp_rs::parse_bytes(&[0xFF; 100]);
+    assert!(result.is_err());
+}
+
+#[test]
+fn parse_bytes_truncated_zip_returns_error() {
+    // Valid ZIP magic but truncated
+    let result = hwp_rs::parse_bytes(&[0x50, 0x4B, 0x03, 0x04, 0x00]);
+    assert!(result.is_err());
+}
+
+#[test]
+fn hwp5_bin_data_entries_have_data() {
+    let doc = hwp_rs::parse("tests/fixtures/example.hwp").unwrap();
+    // example.hwp has 3 images
+    assert_eq!(doc.bin_data.len(), 3);
+    for entry in &doc.bin_data {
+        assert!(!entry.data.is_empty(), "BinData {} is empty", entry.name);
+        assert!(!entry.name.is_empty());
+    }
+}
+
+#[test]
+fn hwpx_parse_and_reparse_section_count() {
+    let doc = hwp_rs::parse("tests/fixtures/sample.hwpx").unwrap();
+    assert!(!doc.sections.is_empty());
+    // Write and re-read
+    let tmp = std::env::temp_dir().join("section_count_test.hwpx");
+    let f = std::fs::File::create(&tmp).unwrap();
+    hwp_rs::hwpx_writer::write_hwpx(&doc, f).unwrap();
+    let doc2 = hwp_rs::parse(&tmp).unwrap();
+    std::fs::remove_file(&tmp).ok();
+    assert_eq!(doc.sections.len(), doc2.sections.len());
+}
+
+#[test]
+fn footnote_fixture_has_footnotes() {
+    let doc = hwp_rs::parse("tests/fixtures/footnote_test.hwp").unwrap();
+    let has_footnote = doc.sections.iter().any(|s| {
+        s.paragraphs.iter().any(|p| {
+            p.controls.iter().any(|c| matches!(c, hwp_rs::model::Control::FootnoteEndnote(_)))
+        })
+    });
+    assert!(has_footnote, "footnote_test.hwp should contain footnotes");
+}
+
+#[test]
+fn all_fixtures_parse_without_panic() {
+    let fixtures = [
+        "tests/fixtures/example.hwp",
+        "tests/fixtures/footnote_test.hwp",
+        "tests/fixtures/shapes_test.hwp",
+        "tests/fixtures/sample.hwpx",
+        "tests/fixtures/footnote_test.hwpx",
+    ];
+    for path in &fixtures {
+        let result = hwp_rs::parse(path);
+        assert!(result.is_ok(), "{} failed: {:?}", path, result.err());
+    }
+}
