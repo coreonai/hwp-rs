@@ -355,6 +355,88 @@
     }
     .ruler-marker-v:hover::after { border-left-color: #1d4ed8; }
 
+    /* ── AI Menu ── */
+    .ai-menu-wrap { position: relative; display: inline-block; }
+    #ai-btn {
+      padding: 4px 12px; background: #7c3aed; color: #fff; border: none;
+      border-radius: 5px; font-size: 13px; cursor: pointer; font-weight: 500;
+    }
+    #ai-btn:hover { background: #6d28d9; }
+    #ai-dropdown {
+      display: none; position: absolute; right: 0; top: 100%; margin-top: 4px;
+      background: #fff; border: 1px solid #d0d0d0; border-radius: 8px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.18); min-width: 220px; z-index: 300;
+      padding: 6px 0;
+    }
+    #ai-dropdown.visible { display: block; }
+    .ai-menu-item {
+      padding: 10px 16px; cursor: pointer; font-size: 13px; color: #333;
+      display: flex; align-items: center; gap: 8px;
+    }
+    .ai-menu-item:hover { background: #f5f3ff; }
+    .ai-menu-item .ai-icon { font-size: 16px; }
+    .ai-menu-item .ai-label { font-weight: 500; }
+    .ai-menu-item .ai-desc { font-size: 11px; color: #888; margin-top: 2px; }
+
+    /* ── AI Panel (slide-in from right) ── */
+    #ai-panel {
+      display: none; position: fixed; top: 0; right: 0; bottom: 0;
+      width: 420px; max-width: 90vw; background: #fff; z-index: 500;
+      box-shadow: -4px 0 24px rgba(0,0,0,0.15); flex-direction: column;
+    }
+    #ai-panel.visible { display: flex; }
+    #ai-panel-header {
+      display: flex; align-items: center; gap: 8px;
+      padding: 14px 16px; border-bottom: 1px solid #e5e5e5;
+      background: #7c3aed; color: #fff;
+    }
+    #ai-panel-header h3 { flex: 1; margin: 0; font-size: 15px; font-weight: 600; }
+    #ai-panel-close {
+      background: none; border: none; color: #fff; font-size: 20px;
+      cursor: pointer; padding: 2px 6px; border-radius: 4px;
+    }
+    #ai-panel-close:hover { background: rgba(255,255,255,0.2); }
+    #ai-panel-body {
+      flex: 1; overflow-y: auto; padding: 16px;
+      display: flex; flex-direction: column; gap: 12px;
+    }
+    #ai-prompt-area {
+      width: 100%; min-height: 100px; border: 1px solid #d0d0d0; border-radius: 6px;
+      padding: 10px; font-size: 13px; font-family: inherit; resize: vertical;
+    }
+    #ai-prompt-area:focus { outline: 2px solid #7c3aed; border-color: transparent; }
+    #ai-generate-btn {
+      padding: 10px 20px; background: #7c3aed; color: #fff; border: none;
+      border-radius: 6px; font-size: 14px; cursor: pointer; font-weight: 500;
+      align-self: flex-end;
+    }
+    #ai-generate-btn:hover { background: #6d28d9; }
+    #ai-generate-btn:disabled { background: #c4b5fd; cursor: not-allowed; }
+    #ai-result {
+      flex: 1; min-height: 120px; border: 1px solid #e5e5e5; border-radius: 6px;
+      padding: 12px; font-size: 13px; line-height: 1.7; overflow-y: auto;
+      white-space: pre-wrap; background: #fafafa; color: #333;
+    }
+    #ai-result:empty::before {
+      content: "AI 결과가 여기에 표시됩니다...";
+      color: #aaa; font-style: italic;
+    }
+    #ai-result.streaming { border-color: #7c3aed; }
+    #ai-panel-footer {
+      padding: 12px 16px; border-top: 1px solid #e5e5e5;
+      display: flex; justify-content: flex-end; gap: 8px;
+    }
+    .ai-footer-btn {
+      padding: 8px 16px; border-radius: 5px; font-size: 13px; cursor: pointer;
+      font-weight: 500; border: 1px solid #d0d0d0; background: #fff; color: #333;
+    }
+    .ai-footer-btn:hover { background: #f5f5f5; }
+    .ai-footer-btn.primary {
+      background: #2563eb; color: #fff; border-color: #2563eb;
+    }
+    .ai-footer-btn.primary:hover { background: #1d4ed8; }
+    .ai-footer-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
     @media print {
       body { background: #fff; }
       #toolbar { display: none; }
@@ -438,8 +520,64 @@
 
     <div style="flex:1"></div>
 
+    <div class="ai-menu-wrap">
+      <button id="ai-btn">AI</button>
+      <div id="ai-dropdown">
+        <div class="ai-menu-item" data-feature="aggregate">
+          <div>
+            <div class="ai-label">자료 취합</div>
+            <div class="ai-desc">문서 내용을 분석하여 자료를 정리합니다</div>
+          </div>
+        </div>
+        <div class="ai-menu-item" data-feature="report">
+          <div>
+            <div class="ai-label">리포트 작성</div>
+            <div class="ai-desc">체계적인 보고서를 생성합니다</div>
+          </div>
+        </div>
+        <div class="ai-menu-item" data-feature="market_research">
+          <div>
+            <div class="ai-label">시장 조사</div>
+            <div class="ai-desc">정부 과제용 시장 분석 보고서를 작성합니다</div>
+          </div>
+        </div>
+        <div class="ai-menu-item" data-feature="custom">
+          <div>
+            <div class="ai-label">자유 작성</div>
+            <div class="ai-desc">AI에게 자유롭게 요청합니다</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <span id="status">Loading...</span>
     <button id="save-btn" disabled>Save</button>
+  </div>
+
+  <!-- AI Side Panel -->
+  <div id="ai-panel">
+    <div id="ai-panel-header">
+      <h3 id="ai-panel-title">AI 도우미</h3>
+      <button id="ai-panel-close">&times;</button>
+    </div>
+    <div id="ai-panel-body">
+      <label style="font-size:13px;font-weight:500;color:#555;">요청 사항</label>
+      <textarea id="ai-prompt-area" placeholder="AI에게 요청할 내용을 입력하세요..."></textarea>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <label style="font-size:12px;color:#888;">
+          <input type="checkbox" id="ai-include-doc" checked>
+          현재 문서 내용 포함
+        </label>
+        <div style="flex:1"></div>
+        <button id="ai-generate-btn">생성</button>
+      </div>
+      <label style="font-size:13px;font-weight:500;color:#555;">결과</label>
+      <div id="ai-result"></div>
+    </div>
+    <div id="ai-panel-footer">
+      <button class="ai-footer-btn" id="ai-copy-btn" disabled>복사</button>
+      <button class="ai-footer-btn primary" id="ai-insert-btn" disabled>문서에 삽입</button>
+    </div>
   </div>
 
   <!-- Horizontal ruler (sticky below toolbar) -->
@@ -1842,6 +1980,204 @@
         if (file) uploadImageFile(file);
       }
     });
+
+    // ── AI Integration ──
+    (function setupAI() {
+      const aiBtn = document.getElementById('ai-btn');
+      const aiDropdown = document.getElementById('ai-dropdown');
+      const aiPanel = document.getElementById('ai-panel');
+      const aiPanelTitle = document.getElementById('ai-panel-title');
+      const aiPanelClose = document.getElementById('ai-panel-close');
+      const aiPromptArea = document.getElementById('ai-prompt-area');
+      const aiIncludeDoc = document.getElementById('ai-include-doc');
+      const aiGenerateBtn = document.getElementById('ai-generate-btn');
+      const aiResult = document.getElementById('ai-result');
+      const aiCopyBtn = document.getElementById('ai-copy-btn');
+      const aiInsertBtn = document.getElementById('ai-insert-btn');
+
+      let currentFeature = 'custom';
+
+      const featureLabels = {
+        aggregate: 'AI 자료 취합',
+        report: 'AI 리포트 작성',
+        market_research: 'AI 시장 조사',
+        custom: 'AI 자유 작성',
+      };
+      const featurePlaceholders = {
+        aggregate: '취합할 자료의 주제나 범위를 입력하세요.\n예: "본 문서의 핵심 내용을 요약하고 카테고리별로 정리해주세요"',
+        report: '보고서 주제와 포함할 내용을 입력하세요.\n예: "AI 기술 동향에 대한 분기 보고서를 작성해주세요"',
+        market_research: '조사할 시장과 목적을 입력하세요.\n예: "국내 AI 반도체 시장 현황 및 전망을 분석해주세요"',
+        custom: 'AI에게 요청할 내용을 자유롭게 입력하세요.',
+      };
+
+      // Toggle dropdown
+      aiBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        aiDropdown.classList.toggle('visible');
+      });
+      document.addEventListener('click', () => aiDropdown.classList.remove('visible'));
+
+      // Menu item click -> open panel
+      for (const item of aiDropdown.querySelectorAll('.ai-menu-item')) {
+        item.addEventListener('click', () => {
+          currentFeature = item.dataset.feature;
+          aiDropdown.classList.remove('visible');
+          aiPanelTitle.textContent = featureLabels[currentFeature] || 'AI';
+          aiPromptArea.placeholder = featurePlaceholders[currentFeature] || '';
+          aiPromptArea.value = '';
+          aiResult.textContent = '';
+          aiCopyBtn.disabled = true;
+          aiInsertBtn.disabled = true;
+          aiPanel.classList.add('visible');
+          aiPromptArea.focus();
+        });
+      }
+
+      // Close panel
+      aiPanelClose.addEventListener('click', () => aiPanel.classList.remove('visible'));
+
+      // Extract plain text from document
+      function getDocumentText() {
+        const pages = document.getElementById('pages');
+        if (!pages) return '';
+        const textParts = [];
+        for (const para of pages.querySelectorAll('.hwp-para')) {
+          textParts.push(para.textContent || '');
+        }
+        return textParts.join('\n').substring(0, 8000); // Limit context size
+      }
+
+      // Generate
+      aiGenerateBtn.addEventListener('click', async () => {
+        const prompt = aiPromptArea.value.trim();
+        if (!prompt) { aiPromptArea.focus(); return; }
+
+        aiGenerateBtn.disabled = true;
+        aiGenerateBtn.textContent = '생성 중...';
+        aiResult.textContent = '';
+        aiResult.classList.add('streaming');
+        aiCopyBtn.disabled = true;
+        aiInsertBtn.disabled = true;
+
+        const docCtx = aiIncludeDoc.checked ? getDocumentText() : '';
+
+        try {
+          const resp = await fetch('/api/ai/generate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              feature: currentFeature,
+              prompt: prompt,
+              document_context: docCtx,
+            }),
+          });
+
+          const reader = resp.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          let fullText = '';
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+
+            // Parse SSE events
+            const lines = buffer.split('\n');
+            buffer = lines.pop() || '';
+
+            for (const line of lines) {
+              if (!line.startsWith('data: ')) continue;
+              const data = line.slice(6);
+              if (data === '[DONE]') continue;
+              try {
+                const evt = JSON.parse(data);
+                // Handle error from our backend
+                if (evt.error) {
+                  aiResult.textContent = 'Error: ' + evt.error;
+                  break;
+                }
+                // Claude API streaming: content_block_delta
+                if (evt.type === 'content_block_delta' && evt.delta && evt.delta.text) {
+                  fullText += evt.delta.text;
+                  aiResult.textContent = fullText;
+                  aiResult.scrollTop = aiResult.scrollHeight;
+                }
+              } catch (parseErr) {
+                // Not valid JSON, skip
+              }
+            }
+          }
+
+          if (fullText) {
+            aiCopyBtn.disabled = false;
+            aiInsertBtn.disabled = false;
+          }
+        } catch (err) {
+          aiResult.textContent = 'Error: ' + err.message;
+        } finally {
+          aiGenerateBtn.disabled = false;
+          aiGenerateBtn.textContent = '생성';
+          aiResult.classList.remove('streaming');
+        }
+      });
+
+      // Copy result
+      aiCopyBtn.addEventListener('click', () => {
+        const text = aiResult.textContent;
+        if (text) {
+          navigator.clipboard.writeText(text).then(() => {
+            aiCopyBtn.textContent = '복사됨!';
+            setTimeout(() => { aiCopyBtn.textContent = '복사'; }, 1500);
+          });
+        }
+      });
+
+      // Insert into document at cursor position
+      aiInsertBtn.addEventListener('click', () => {
+        const text = aiResult.textContent;
+        if (!text) return;
+        // Find the active contenteditable area
+        const pageContent = document.querySelector('.hwp-page-content');
+        if (!pageContent) return;
+
+        // Create paragraphs from the AI text
+        const lines = text.split('\n');
+        const fragment = document.createDocumentFragment();
+        for (const line of lines) {
+          const p = document.createElement('div');
+          p.className = 'hwp-para';
+          const span = document.createElement('span');
+          span.className = 'hwp-run';
+          span.textContent = line || '\u200B';
+          p.appendChild(span);
+          fragment.appendChild(p);
+        }
+
+        // Insert at the end of the first page content
+        pageContent.appendChild(fragment);
+
+        // Mark document as modified
+        const saveBtn = document.getElementById('save-btn');
+        if (saveBtn) saveBtn.disabled = false;
+
+        aiPanel.classList.remove('visible');
+        const status = document.getElementById('status');
+        if (status) {
+          status.textContent = 'AI 내용이 삽입되었습니다';
+          status.className = 'success';
+          setTimeout(() => { status.textContent = ''; status.className = ''; }, 3000);
+        }
+      });
+
+      // Ctrl+Shift+A shortcut to open AI menu
+      document.addEventListener('keydown', (e) => {
+        if (e.ctrlKey && e.shiftKey && e.key === 'A') {
+          e.preventDefault();
+          aiBtn.click();
+        }
+      });
+    })();
 
     // ── Start ──
     init();

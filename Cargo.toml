@@ -25,6 +25,8 @@ axum = { version = "0.8", features = ["multipart"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 open = "5"
 mime_guess = "2"
+reqwest = { version = "0.12", features = ["json", "stream"] }
+futures-util = "0.3"
 
 [[bin]]
 name = "json_dump"

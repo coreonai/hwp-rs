@@ -1,10 +1,12 @@
 use axum::{
+    body::Body,
     extract::{Multipart, Path, State},
     http::{header, StatusCode},
     response::{Html, IntoResponse, Json},
     routing::{get, post},
     Router,
 };
+use futures_util::StreamExt;
 use hwp_rs::editor_doc::{editor_doc_to_hwp_doc, hwp_doc_to_editor_doc, EditorDoc};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -62,6 +64,7 @@ async fn main() {
         .route("/api/image/{id}", get(image_handler))
         .route("/api/image", post(image_upload_handler))
         .route("/api/save", post(save_handler))
+        .route("/api/ai/generate", post(ai_generate_handler))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -244,4 +247,125 @@ async fn save_handler(
             }),
         ),
     }
+}
+
+// ── Claude AI integration ──
+
+#[derive(Deserialize)]
+struct AiRequest {
+    /// "aggregate", "report", "market_research", "custom"
+    feature: String,
+    /// User's additional instructions or topic
+    prompt: String,
+    /// Document text context (extracted from editor)
+    #[serde(default)]
+    document_context: String,
+}
+
+/// Streams Claude API response back to the client via SSE.
+async fn ai_generate_handler(
+    Json(body): Json<AiRequest>,
+) -> impl IntoResponse {
+    let api_key = match std::env::var("ANTHROPIC_API_KEY") {
+        Ok(k) if !k.is_empty() => k,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                [(header::CONTENT_TYPE, "text/event-stream")],
+                Body::from("data: {\"error\":\"ANTHROPIC_API_KEY 환경 변수가 설정되지 않았습니다.\"}\n\n"),
+            );
+        }
+    };
+
+    let system_prompt = match body.feature.as_str() {
+        "aggregate" => format!(
+            "당신은 한국어 문서 작성 전문가입니다. 사용자가 제공한 문서 내용을 바탕으로 자료를 취합하고 정리합니다.\n\
+             결과물은 한국어로 작성하며, HWP 문서에 바로 삽입할 수 있도록 깔끔한 형식으로 작성합니다.\n\
+             필요시 표, 목록, 소제목 등을 활용하세요.\n\n\
+             [현재 문서 내용]\n{}",
+            body.document_context
+        ),
+        "report" => format!(
+            "당신은 한국어 공식 보고서 작성 전문가입니다. 사용자의 요청에 따라 체계적인 보고서를 작성합니다.\n\
+             보고서 형식: 제목, 개요, 본문 (소제목 포함), 결론 순서로 작성합니다.\n\
+             결과물은 한국어로 작성하며, 공식 문서에 적합한 격식체를 사용합니다.\n\n\
+             [현재 문서 내용]\n{}",
+            body.document_context
+        ),
+        "market_research" => format!(
+            "당신은 한국 정부 과제 및 시장 조사 전문 분석가입니다.\n\
+             사용자의 요청에 따라 시장 현황, 경쟁 분석, 시장 규모, 성장 전망, SWOT 분석 등을 포함한 \
+             체계적인 시장 조사 보고서를 작성합니다.\n\
+             정부 R&D 과제 제안서에 활용할 수 있는 형식으로 작성합니다.\n\
+             결과물은 한국어로 작성합니다.\n\n\
+             [현재 문서 내용]\n{}",
+            body.document_context
+        ),
+        _ => format!(
+            "당신은 한국어 문서 작성 도우미입니다. 사용자의 요청에 맞춰 내용을 작성합니다.\n\
+             결과물은 한국어로 작성합니다.\n\n\
+             [현재 문서 내용]\n{}",
+            body.document_context
+        ),
+    };
+
+    let request_body = serde_json::json!({
+        "model": "claude-sonnet-4-20250514",
+        "max_tokens": 4096,
+        "stream": true,
+        "system": system_prompt,
+        "messages": [
+            { "role": "user", "content": body.prompt }
+        ]
+    });
+
+    let client = reqwest::Client::new();
+    let api_resp = match client
+        .post("https://api.anthropic.com/v1/messages")
+        .header("x-api-key", &api_key)
+        .header("anthropic-version", "2023-06-01")
+        .header("content-type", "application/json")
+        .json(&request_body)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            let msg = format!("data: {{\"error\":\"{}\"}}\n\n", e);
+            return (
+                StatusCode::BAD_GATEWAY,
+                [(header::CONTENT_TYPE, "text/event-stream")],
+                Body::from(msg),
+            );
+        }
+    };
+
+    if !api_resp.status().is_success() {
+        let status = api_resp.status();
+        let err_text = api_resp.text().await.unwrap_or_default();
+        eprintln!("Claude API error {}: {}", status, err_text);
+        let msg = format!(
+            "data: {{\"error\":\"Claude API 오류 ({}): {}\"}}\n\n",
+            status.as_u16(),
+            err_text.replace('"', "'").chars().take(200).collect::<String>()
+        );
+        return (
+            StatusCode::BAD_GATEWAY,
+            [(header::CONTENT_TYPE, "text/event-stream")],
+            Body::from(msg),
+        );
+    }
+
+    // Stream the SSE response from Claude API directly to the client
+    let stream = api_resp.bytes_stream().map(|chunk| {
+        chunk.map(|b| b).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::Other, e)
+        })
+    });
+
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/event-stream")],
+        Body::from_stream(stream),
+    )
 }
