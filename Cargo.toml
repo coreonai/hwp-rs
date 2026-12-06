@@ -1,6 +1,6 @@
 [package]
 name = "hwp-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Rust parser for Hancom Office HWP5 (.hwp) and HWPX (.hwpx) documents"
 license = "MIT"
@@ -10,31 +10,56 @@ keywords = ["hwp", "hwpx", "hancom", "parser", "korean"]
 categories = ["parser-implementations", "text-processing"]
 readme = "README.md"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["editor", "pdf"]
+editor = ["axum", "tokio", "open", "mime_guess", "reqwest", "futures-util"]
+pdf = ["genpdf"]
+wasm = ["wasm-bindgen", "js-sys"]
+
 [dependencies]
 cfb = "0.10"
 flate2 = "1"
 quick-xml = "0.36"
-zip = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 thiserror = "2"
 byteorder = "1"
 encoding_rs = "0.8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-axum = { version = "0.8", features = ["multipart"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-open = "5"
-mime_guess = "2"
-reqwest = { version = "0.12", features = ["json", "stream"] }
-futures-util = "0.3"
+
+# PDF export
+genpdf = { version = "0.2", optional = true }
+
+# Editor feature deps (server-side only)
+axum = { version = "0.8", features = ["multipart"], optional = true }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"], optional = true }
+open = { version = "5", optional = true }
+mime_guess = { version = "2", optional = true }
+reqwest = { version = "0.12", features = ["json", "stream"], optional = true }
+futures-util = { version = "0.3", optional = true }
+
+# WASM feature deps
+wasm-bindgen = { version = "0.2", optional = true }
+js-sys = { version = "0.3", optional = true }
 
 [[bin]]
 name = "json_dump"
 path = "src/bin/json_dump.rs"
+required-features = ["editor"]
 
 [[bin]]
 name = "hwp_edit"
 path = "src/bin/hwp_edit.rs"
+required-features = ["editor"]
+
+[[bin]]
+name = "hwp2pdf"
+path = "src/bin/hwp2pdf.rs"
+required-features = ["pdf"]
 
 [dev-dependencies]
 pretty_assertions = "1"

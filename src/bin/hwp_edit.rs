@@ -65,6 +65,7 @@ async fn main() {
         .route("/api/image", post(image_upload_handler))
         .route("/api/save", post(save_handler))
         .route("/api/ai/generate", post(ai_generate_handler))
+        .route("/api/export/pdf", get(pdf_export_handler))
         .with_state(state);
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -246,6 +247,45 @@ async fn save_handler(
                 error: Some(e),
             }),
         ),
+    }
+}
+
+// ── PDF export ──
+
+async fn pdf_export_handler(
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    let doc = state.document.lock().unwrap().clone();
+    let tmp = std::env::temp_dir().join(format!("hwp_export_{}.pdf", std::process::id()));
+
+    match hwp_rs::pdf_writer::write_pdf(&doc, &tmp, None, None) {
+        Ok(()) => match std::fs::read(&tmp) {
+            Ok(data) => {
+                std::fs::remove_file(&tmp).ok();
+                let filename = state
+                    .input_path
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "document".to_string());
+                (
+                    StatusCode::OK,
+                    [
+                        (header::CONTENT_TYPE, "application/pdf".to_string()),
+                        (
+                            header::CONTENT_DISPOSITION,
+                            format!("attachment; filename=\"{}.pdf\"", filename),
+                        ),
+                    ],
+                    data,
+                )
+                    .into_response()
+            }
+            Err(e) => {
+                std::fs::remove_file(&tmp).ok();
+                (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response()
+            }
+        },
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()).into_response(),
     }
 }
 

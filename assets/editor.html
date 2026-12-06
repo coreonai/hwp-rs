@@ -520,6 +520,7 @@
 
     <div style="flex:1"></div>
 
+    <button id="pdf-btn" class="tb-btn" title="PDF 내보내기" style="font-size:12px;">PDF</button>
     <div class="ai-menu-wrap">
       <button id="ai-btn">AI</button>
       <div id="ai-dropdown">
@@ -1980,6 +1981,50 @@
       for (const item of imageItems) {
         const file = item.getAsFile();
         if (file) uploadImageFile(file);
+      }
+    });
+
+    // ── Image drag-and-drop ──
+    document.getElementById('pages').addEventListener('dragover', (e) => {
+      if (e.dataTransfer.types.includes('Files')) e.preventDefault();
+    });
+    document.getElementById('pages').addEventListener('drop', (e) => {
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || files.length === 0) return;
+      const imageFiles = Array.from(files).filter(f => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) return;
+      e.preventDefault();
+      for (const file of imageFiles) uploadImageFile(file);
+    });
+
+    // ── PDF Export ──
+    document.getElementById('pdf-btn').addEventListener('click', async () => {
+      const btn = document.getElementById('pdf-btn');
+      const status = document.getElementById('status');
+      btn.disabled = true;
+      status.textContent = 'PDF 생성 중...';
+      status.className = '';
+      try {
+        const resp = await fetch('/api/export/pdf');
+        if (!resp.ok) {
+          const err = await resp.text();
+          throw new Error(err);
+        }
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = (document.getElementById('doc-title').textContent || 'document') + '.pdf';
+        a.click();
+        URL.revokeObjectURL(url);
+        status.textContent = 'PDF 다운로드 완료';
+        status.className = 'success';
+      } catch (e) {
+        status.textContent = 'PDF 오류: ' + e.message;
+        status.className = 'error';
+      } finally {
+        btn.disabled = false;
+        setTimeout(() => { status.textContent = ''; status.className = ''; }, 3000);
       }
     });
 

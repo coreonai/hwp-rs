@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <title>hwp-rs WASM Demo</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: "Noto Sans KR", sans-serif; background: #f5f5f5; padding: 24px; }
+    h1 { font-size: 20px; margin-bottom: 16px; }
+    .drop-zone {
+      border: 2px dashed #aaa; border-radius: 12px; padding: 48px;
+      text-align: center; color: #888; background: #fff; cursor: pointer;
+      transition: border-color 0.2s, background 0.2s;
+      margin-bottom: 16px;
+    }
+    .drop-zone.over { border-color: #2563eb; background: #eff6ff; }
+    .drop-zone p { font-size: 15px; }
+    .drop-zone small { font-size: 12px; color: #aaa; }
+    #status { font-size: 13px; color: #666; margin-bottom: 12px; }
+    #status.error { color: #dc2626; }
+    #output {
+      background: #fff; border: 1px solid #ddd; border-radius: 8px;
+      padding: 16px; font-size: 13px; line-height: 1.6; max-height: 70vh;
+      overflow-y: auto; white-space: pre-wrap; display: none;
+    }
+    .doc-info { margin-bottom: 12px; padding: 12px; background: #f0f9ff; border-radius: 6px; }
+    .doc-info span { font-weight: 600; color: #2563eb; }
+    .para { margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+  <h1>hwp-rs WASM Demo</h1>
+  <div class="drop-zone" id="dropZone">
+    <p>HWP / HWPX 파일을 드래그 앤 드롭하거나 클릭하여 선택</p>
+    <small>서버 없이 브라우저에서 직접 파싱합니다 (WebAssembly)</small>
+    <input type="file" id="fileInput" accept=".hwp,.hwpx,.hwtx" hidden>
+  </div>
+  <div id="status"></div>
+  <div id="output"></div>
+
+  <script type="module">
+    import init, { parse_hwp_bytes } from '../pkg/hwp_rs.js';
+
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+    const statusEl = document.getElementById('status');
+    const outputEl = document.getElementById('output');
+
+    let wasmReady = false;
+
+    async function loadWasm() {
+      statusEl.textContent = 'WASM 모듈 로딩 중...';
+      try {
+        await init();
+        wasmReady = true;
+        statusEl.textContent = 'WASM 로드 완료. 파일을 선택하세요.';
+      } catch (e) {
+        statusEl.textContent = 'WASM 로드 실패: ' + e.message;
+        statusEl.className = 'error';
+      }
+    }
+
+    function parseFile(file) {
+      if (!wasmReady) return;
+      statusEl.textContent = `파싱 중: ${file.name} (${(file.size / 1024).toFixed(1)} KB)...`;
+      statusEl.className = '';
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        const t0 = performance.now();
+        try {
+          const bytes = new Uint8Array(reader.result);
+          const json = parse_hwp_bytes(bytes);
+          const elapsed = (performance.now() - t0).toFixed(1);
+          const doc = JSON.parse(json);
+
+          statusEl.textContent = `${file.name} 파싱 완료 (${elapsed}ms)`;
+
+          // Render document
+          let html = `<div class="doc-info">`;
+          html += `<span>섹션:</span> ${doc.sections.length}개`;
+          const totalParas = doc.sections.reduce((s, sec) => s + sec.paragraphs.length, 0);
+          html += ` &nbsp; <span>단락:</span> ${totalParas}개`;
+          if (doc.bin_data) html += ` &nbsp; <span>이미지:</span> ${doc.bin_data.length}개`;
+          html += `</div>`;
+
+          for (const [si, sec] of doc.sections.entries()) {
+            html += `<h3 style="margin:8px 0 4px;font-size:14px;color:#555;">Section ${si + 1}</h3>`;
+            for (const para of sec.paragraphs) {
+              let text = '';
+              if (para.runs) {
+                text = para.runs.map(r => r.text || '').join('');
+              }
+              if (para.controls) {
+                for (const ctrl of para.controls) {
+                  if (ctrl.type === 'table') text += ' [TABLE]';
+                  else if (ctrl.type === 'picture') text += ' [IMAGE]';
+                  else if (ctrl.type === 'equation') text += ` [EQ: ${ctrl.script || ''}]`;
+                }
+              }
+              html += `<div class="para">${escapeHtml(text) || '&nbsp;'}</div>`;
+            }
+          }
+
+          outputEl.innerHTML = html;
+          outputEl.style.display = 'block';
+        } catch (e) {
+          statusEl.textContent = 'Error: ' + e;
+          statusEl.className = 'error';
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function escapeHtml(s) {
+      return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    // Drop zone events
+    dropZone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      if (fileInput.files.length > 0) parseFile(fileInput.files[0]);
+    });
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('over'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('over');
+      if (e.dataTransfer.files.length > 0) parseFile(e.dataTransfer.files[0]);
+    });
+
+    loadWasm();
+  </script>
+</body>
+</html>

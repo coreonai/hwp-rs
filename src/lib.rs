@@ -23,6 +23,12 @@ pub mod hwpx_writer;
 pub mod markdown;
 pub mod model;
 
+#[cfg(feature = "pdf")]
+pub mod pdf_writer;
+
+#[cfg(feature = "wasm")]
+pub mod wasm;
+
 pub use error::{HwpError, Result};
 pub use model::HwpDocument;
 
@@ -61,6 +67,16 @@ pub fn parse_hwp5<R: Read + Seek>(reader: R) -> Result<HwpDocument> {
 /// Parse an HWPX (ZIP/XML) document from a reader.
 pub fn parse_hwpx<R: Read + Seek>(reader: R) -> Result<HwpDocument> {
     hwpx::parse_hwpx(reader)
+}
+
+/// Parse an HWP document from a byte slice, auto-detecting the format.
+pub fn parse_bytes(data: &[u8]) -> Result<HwpDocument> {
+    let cursor = std::io::Cursor::new(data);
+    if data.len() >= 4 && &data[..4] == b"PK\x03\x04" {
+        parse_hwpx(cursor)
+    } else {
+        parse_hwp5(cursor)
+    }
 }
 
 #[cfg(test)]
