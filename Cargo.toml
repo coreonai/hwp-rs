@@ -61,6 +61,14 @@ name = "hwp2pdf"
 path = "src/bin/hwp2pdf.rs"
 required-features = ["pdf"]
 
+[[bin]]
+name = "hwp2text"
+path = "src/bin/hwp2text.rs"
+
+[[bin]]
+name = "hwp_info"
+path = "src/bin/hwp_info.rs"
+
 [dev-dependencies]
 pretty_assertions = "1"
 serde_json = "1"
