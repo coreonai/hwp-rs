@@ -1,15 +1,56 @@
 //! PDF export for HWP documents using `printpdf`.
 
 use crate::model::{Control, HwpDocument, Paragraph};
+use printpdf::image_crate;
 use printpdf::*;
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
 
-const A4_W: f32 = 210.0; // mm
-const A4_H: f32 = 297.0;
-const MARGIN: f32 = 20.0;
 const LINE_HEIGHT_FACTOR: f32 = 1.6;
+/// HWP unit = 1/7200 inch.  1 inch = 25.4 mm → 1 HWP unit = 25.4/7200 mm.
+const HWP_TO_MM: f32 = 25.4 / 7200.0;
+
+/// Page geometry derived from SecDef / PageDef.
+#[derive(Clone)]
+struct PageGeom {
+    width: f32,  // mm
+    height: f32, // mm
+    margin_left: f32,
+    margin_right: f32,
+    margin_top: f32,
+    margin_bottom: f32,
+}
+
+impl PageGeom {
+    fn from_page_def(pd: &crate::model::PageDef) -> Self {
+        Self {
+            width: pd.width as f32 * HWP_TO_MM,
+            height: pd.height as f32 * HWP_TO_MM,
+            margin_left: pd.margin_left as f32 * HWP_TO_MM,
+            margin_right: pd.margin_right as f32 * HWP_TO_MM,
+            margin_top: pd.margin_top as f32 * HWP_TO_MM,
+            margin_bottom: pd.margin_bottom as f32 * HWP_TO_MM,
+        }
+    }
+
+    fn content_width(&self) -> f32 {
+        self.width - self.margin_left - self.margin_right
+    }
+}
+
+impl Default for PageGeom {
+    fn default() -> Self {
+        Self {
+            width: 210.0,
+            height: 297.0,
+            margin_left: 30.0,
+            margin_right: 30.0,
+            margin_top: 20.0,
+            margin_bottom: 15.0,
+        }
+    }
+}
 
 struct PdfState {
     doc: PdfDocumentReference,
@@ -17,34 +58,64 @@ struct PdfState {
     page_idx: PdfPageIndex,
     layer: PdfLayerReference,
     y: f32, // current y position (mm from bottom)
+    geom: PageGeom,
+    page_number: u32,
 }
 
 impl PdfState {
     fn new_page(&mut self) {
-        let (page_idx, layer_idx) =
-            self.doc.add_page(Mm(A4_W), Mm(A4_H), "Page");
+        self.page_number += 1;
+        let (page_idx, layer_idx) = self
+            .doc
+            .add_page(Mm(self.geom.width), Mm(self.geom.height), "Page");
         self.page_idx = page_idx;
         self.layer = self.doc.get_page(page_idx).get_layer(layer_idx);
-        self.y = A4_H - MARGIN;
+        self.y = self.geom.height - self.geom.margin_top;
     }
 
     fn check_page(&mut self, needed: f32) {
-        if self.y - needed < MARGIN {
+        if self.y - needed < self.geom.margin_bottom {
+            self.render_page_number();
             self.new_page();
         }
     }
 
+    fn render_page_number(&self) {
+        let num_str = format!("- {} -", self.page_number);
+        let cx = self.geom.width / 2.0;
+        // Approximate text width for centering
+        let approx_w = num_str.len() as f32 * 2.0;
+        self.layer.use_text(
+            &num_str,
+            8.0,
+            Mm(cx - approx_w / 2.0),
+            Mm(self.geom.margin_bottom / 2.0),
+            &self.font,
+        );
+    }
+
     fn write_text(&mut self, text: &str, font_size: f32, bold: bool) {
-        let line_h = font_size * LINE_HEIGHT_FACTOR / 2.8; // approx mm per line
-        let max_width = A4_W - 2.0 * MARGIN;
-        // Rough chars per line (Korean chars ~= 2x width of Latin)
+        let line_h = font_size * LINE_HEIGHT_FACTOR / 2.8;
+        let max_width = self.geom.content_width();
         let chars_per_line = (max_width / (font_size * 0.35)).max(10.0) as usize;
 
         let lines = wrap_text(text, chars_per_line);
 
         for line in &lines {
             self.check_page(line_h);
-            self.layer.use_text(line.as_str(), font_size, Mm(MARGIN), Mm(self.y), &self.font);
+            let x = self.geom.margin_left;
+            self.layer
+                .use_text(line.as_str(), font_size, Mm(x), Mm(self.y), &self.font);
+            // Simulate bold by drawing text again with slight offset
+            if bold {
+                self.layer.use_text(
+                    line.as_str(),
+                    font_size,
+                    Mm(x + 0.1),
+                    Mm(self.y),
+                    &self.font,
+                );
+            }
             self.y -= line_h;
         }
     }
@@ -66,7 +137,6 @@ fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
     let mut char_count = 0;
 
     for ch in text.chars() {
-        // CJK characters count as ~2 width units
         let w = if ch > '\u{2E80}' { 2 } else { 1 };
         if char_count + w > max_chars && !current.is_empty() {
             lines.push(std::mem::take(&mut current));
@@ -92,8 +162,15 @@ pub fn write_pdf(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let font_path = resolve_font(font_dir)?;
 
+    // Determine page geometry from first section
+    let geom = hwp
+        .sections
+        .first()
+        .map(|s| PageGeom::from_page_def(&s.sec_def.page_def))
+        .unwrap_or_default();
+
     let (doc, page_idx, layer_idx) =
-        PdfDocument::new("HWP Document", Mm(A4_W), Mm(A4_H), "Page 1");
+        PdfDocument::new("HWP Document", Mm(geom.width), Mm(geom.height), "Page 1");
 
     let font_bytes = std::fs::read(&font_path)?;
     let font = doc.add_external_font(&*font_bytes)?;
@@ -105,30 +182,34 @@ pub fn write_pdf(
         font,
         page_idx,
         layer,
-        y: A4_H - MARGIN,
+        y: geom.height - geom.margin_top,
+        geom,
+        page_number: 1,
     };
 
     for section in &hwp.sections {
         for para in &section.paragraphs {
-            render_paragraph(&mut state, para, &hwp.doc_info);
+            render_paragraph(&mut state, para, hwp);
         }
     }
+
+    // Render page number on last page
+    state.render_page_number();
 
     let file = File::create(output.as_ref())?;
     state.doc.save(&mut BufWriter::new(file))?;
     Ok(())
 }
 
-fn render_paragraph(state: &mut PdfState, para: &Paragraph, doc_info: &crate::model::DocInfo) {
-    // Handle controls
+fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
     for ctrl in &para.controls {
         match ctrl {
             Control::Table(table) => {
                 render_table(state, table);
                 return;
             }
-            Control::Picture(_) => {
-                state.write_text("[Image]", 9.0, false);
+            Control::Picture(shape) => {
+                render_picture(state, shape, hwp);
                 return;
             }
             Control::Equation(eq) => {
@@ -136,6 +217,7 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, doc_info: &crate::mo
                 return;
             }
             Control::PageBreak => {
+                state.render_page_number();
                 state.new_page();
                 return;
             }
@@ -149,11 +231,10 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, doc_info: &crate::mo
         return;
     }
 
-    // Get font size from first char run
     let mut font_size = 10.0f32;
     let mut bold = false;
     if let Some(cr) = para.char_runs.first() {
-        if let Some(cs) = doc_info.char_shapes.get(cr.char_shape_id as usize) {
+        if let Some(cs) = hwp.doc_info.char_shapes.get(cr.char_shape_id as usize) {
             let sz = cs.height as f32 / 100.0;
             if sz >= 6.0 && sz <= 72.0 {
                 font_size = sz;
@@ -165,12 +246,83 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, doc_info: &crate::mo
     state.write_text(text, font_size, bold);
 }
 
+fn render_picture(
+    state: &mut PdfState,
+    shape: &crate::model::shape::ShapeObject,
+    hwp: &HwpDocument,
+) {
+    if let crate::model::shape::ShapeObject::Picture {
+        bin_data_id,
+        width,
+        height,
+        ..
+    } = shape
+    {
+        // Resolve image bytes
+        let img_bytes = resolve_bin_data(hwp, *bin_data_id);
+        if let Some(bytes) = img_bytes {
+            let img_w = *width as f32 * HWP_TO_MM;
+            let img_h = *height as f32 * HWP_TO_MM;
+
+            // Clamp to content width
+            let max_w = state.geom.content_width();
+            let (render_w, render_h) = if img_w > max_w {
+                let scale = max_w / img_w;
+                (max_w, img_h * scale)
+            } else {
+                (img_w, img_h)
+            };
+
+            state.check_page(render_h + 2.0);
+
+            // Try to decode and embed the image
+            if let Ok(dyn_img) = image_crate::load_from_memory(&bytes) {
+                let image = Image::from_dynamic_image(&dyn_img);
+                let transform = ImageTransform {
+                    translate_x: Some(Mm(state.geom.margin_left)),
+                    translate_y: Some(Mm(state.y - render_h)),
+                    scale_x: Some(render_w / img_w),
+                    scale_y: Some(render_h / img_h),
+                    ..Default::default()
+                };
+                image.add_to_layer(state.layer.clone(), transform);
+                state.y -= render_h + 2.0;
+                return;
+            }
+        }
+    }
+    // Fallback: placeholder text
+    state.write_text("[Image]", 9.0, false);
+}
+
+fn resolve_bin_data(hwp: &HwpDocument, bin_data_id: u16) -> Option<Vec<u8>> {
+    // bin_data_id is 1-based index into bin_data_defs
+    let idx = bin_data_id.checked_sub(1)? as usize;
+    let _def = hwp.doc_info.bin_data_defs.get(idx)?;
+
+    // Find matching entry in bin_data by index or name pattern
+    if let Some(entry) = hwp.bin_data.get(idx) {
+        if !entry.data.is_empty() {
+            return Some(entry.data.clone());
+        }
+    }
+
+    // Try matching by name containing the id
+    let id_str = format!("{}", bin_data_id);
+    for entry in &hwp.bin_data {
+        if entry.name.contains(&id_str) && !entry.data.is_empty() {
+            return Some(entry.data.clone());
+        }
+    }
+
+    None
+}
+
 fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
     if table.cells.is_empty() || table.cols == 0 {
         return;
     }
 
-    // Build grid text
     let mut grid: Vec<Vec<String>> =
         vec![vec![String::new(); table.cols as usize]; table.rows as usize];
 
@@ -187,37 +339,34 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
         }
     }
 
-    let col_w = (A4_W - 2.0 * MARGIN) / table.cols as f32;
-    let row_h = 5.0; // mm per row
+    let col_w = state.geom.content_width() / table.cols as f32;
+    let row_h = 5.0;
 
-    // Check if table fits
     let table_h = grid.len() as f32 * row_h + 2.0;
     state.check_page(table_h);
 
-    // Draw table borders and text
     let start_y = state.y;
     let font_size = 8.0;
+    let left = state.geom.margin_left;
+    let right = state.geom.width - state.geom.margin_right;
 
     for (ri, row) in grid.iter().enumerate() {
         let cell_y = start_y - (ri as f32 * row_h);
 
-        // Draw row border
-        let points = vec![
-            (Point::new(Mm(MARGIN), Mm(cell_y)), false),
-            (Point::new(Mm(A4_W - MARGIN), Mm(cell_y)), false),
-        ];
-        let line = Line {
-            points,
+        // Row top border
+        state.layer.add_line(Line {
+            points: vec![
+                (Point::new(Mm(left), Mm(cell_y)), false),
+                (Point::new(Mm(right), Mm(cell_y)), false),
+            ],
             is_closed: false,
-        };
-        state.layer.add_line(line);
+        });
 
         for (ci, cell_text) in row.iter().enumerate() {
-            let cell_x = MARGIN + ci as f32 * col_w;
+            let cell_x = left + ci as f32 * col_w;
 
-            // Cell text
             if !cell_text.is_empty() {
-                let truncated: String = cell_text.chars().take(20).collect();
+                let truncated: String = cell_text.chars().take(30).collect();
                 state.layer.use_text(
                     &truncated,
                     font_size,
@@ -228,14 +377,16 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
             }
 
             // Vertical border
-            let vline = Line {
+            state.layer.add_line(Line {
                 points: vec![
                     (Point::new(Mm(cell_x), Mm(start_y)), false),
-                    (Point::new(Mm(cell_x), Mm(start_y - grid.len() as f32 * row_h)), false),
+                    (
+                        Point::new(Mm(cell_x), Mm(start_y - grid.len() as f32 * row_h)),
+                        false,
+                    ),
                 ],
                 is_closed: false,
-            };
-            state.layer.add_line(vline);
+            });
         }
     }
 
@@ -243,15 +394,15 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
     let bottom_y = start_y - grid.len() as f32 * row_h;
     state.layer.add_line(Line {
         points: vec![
-            (Point::new(Mm(MARGIN), Mm(bottom_y)), false),
-            (Point::new(Mm(A4_W - MARGIN), Mm(bottom_y)), false),
+            (Point::new(Mm(left), Mm(bottom_y)), false),
+            (Point::new(Mm(right), Mm(bottom_y)), false),
         ],
         is_closed: false,
     });
     state.layer.add_line(Line {
         points: vec![
-            (Point::new(Mm(A4_W - MARGIN), Mm(start_y)), false),
-            (Point::new(Mm(A4_W - MARGIN), Mm(bottom_y)), false),
+            (Point::new(Mm(right), Mm(start_y)), false),
+            (Point::new(Mm(right), Mm(bottom_y)), false),
         ],
         is_closed: false,
     });
@@ -274,7 +425,6 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
 
 fn resolve_font(font_dir: Option<&Path>) -> Result<std::path::PathBuf, Box<dyn std::error::Error>> {
     if let Some(dir) = font_dir {
-        // Look for any .ttf file in the directory
         for entry in std::fs::read_dir(dir)? {
             let p = entry?.path();
             if p.extension().map(|e| e == "ttf").unwrap_or(false) {
@@ -284,7 +434,6 @@ fn resolve_font(font_dir: Option<&Path>) -> Result<std::path::PathBuf, Box<dyn s
         return Err(format!("No .ttf font found in {}", dir.display()).into());
     }
 
-    // System font candidates
     let candidates = [
         "/Library/Fonts/NotoSansKR-Regular.ttf",
         "/Library/Fonts/AppleGothic.ttf",
@@ -297,14 +446,12 @@ fn resolve_font(font_dir: Option<&Path>) -> Result<std::path::PathBuf, Box<dyn s
         }
     }
 
-    // Try cache
     let cache = font_cache_dir();
     let cached = cache.join("NotoSansKR-Regular.ttf");
     if cached.exists() {
         return Ok(cached);
     }
 
-    // Auto-download
     eprintln!("Korean font not found. Downloading NotoSansKR...");
     download_noto_sans_kr(&cache)?;
     eprintln!("Font cached at {}", cache.display());
