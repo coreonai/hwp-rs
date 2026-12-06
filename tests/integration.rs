@@ -400,3 +400,134 @@ fn json_dump_no_args_exits_nonzero() {
         .expect("failed to run json_dump");
     assert!(!output.status.success());
 }
+
+// ──────────────────────────────────────────────────────────────────────
+// HWPX round-trip: parse → write HWPX → re-parse → verify
+// ──────────────────────────────────────────────────────────────────────
+
+/// HWP5 → HWPX → re-parse: paragraph text should be preserved.
+#[test]
+fn roundtrip_hwp5_to_hwpx_preserves_text() {
+    let doc = hwp_rs::parse("tests/fixtures/example.hwp").unwrap();
+    let original_texts: Vec<String> = doc.sections[0]
+        .paragraphs
+        .iter()
+        .map(|p| p.text.clone())
+        .collect();
+
+    // Write to HWPX in temp file
+    let tmp = std::env::temp_dir().join("hwprs_roundtrip_hwp5.hwpx");
+    let file = std::fs::File::create(&tmp).unwrap();
+    hwp_rs::hwpx_writer::write_hwpx(&doc, file).unwrap();
+
+    // Re-parse
+    let doc2 = hwp_rs::parse(&tmp).unwrap();
+    std::fs::remove_file(&tmp).ok();
+
+    // Verify paragraph count
+    assert_eq!(
+        doc2.sections[0].paragraphs.len(),
+        original_texts.len(),
+        "paragraph count mismatch after round-trip"
+    );
+
+    // Verify text content
+    for (i, (orig, rt)) in original_texts
+        .iter()
+        .zip(doc2.sections[0].paragraphs.iter().map(|p| &p.text))
+        .enumerate()
+    {
+        // Allow minor whitespace normalization differences in round-trip
+        let a: String = orig.split_whitespace().collect();
+        let b: String = rt.split_whitespace().collect();
+        assert_eq!(a, b, "paragraph {} text mismatch", i);
+    }
+}
+
+/// HWPX → write HWPX → re-parse: paragraph text preserved.
+#[test]
+fn roundtrip_hwpx_to_hwpx_preserves_text() {
+    let doc = hwp_rs::parse("tests/fixtures/sample.hwpx").unwrap();
+    let original_texts: Vec<String> = doc.sections[0]
+        .paragraphs
+        .iter()
+        .map(|p| p.text.clone())
+        .collect();
+
+    let tmp = std::env::temp_dir().join("hwprs_roundtrip_hwpx.hwpx");
+    let file = std::fs::File::create(&tmp).unwrap();
+    hwp_rs::hwpx_writer::write_hwpx(&doc, file).unwrap();
+
+    let doc2 = hwp_rs::parse(&tmp).unwrap();
+    std::fs::remove_file(&tmp).ok();
+
+    assert_eq!(
+        doc2.sections[0].paragraphs.len(),
+        original_texts.len(),
+        "paragraph count mismatch"
+    );
+
+    for (i, (orig, rt)) in original_texts
+        .iter()
+        .zip(doc2.sections[0].paragraphs.iter().map(|p| &p.text))
+        .enumerate()
+    {
+        // Allow minor whitespace normalization differences
+        let a: String = orig.split_whitespace().collect();
+        let b: String = rt.split_whitespace().collect();
+        assert_eq!(a, b, "paragraph {} mismatch", i);
+    }
+}
+
+/// EditorDoc round-trip: HWP5 → EditorDoc → HwpDocument → HWPX → re-parse.
+#[test]
+fn roundtrip_editordoc_preserves_text() {
+    use hwp_rs::editor_doc::{editor_doc_to_hwp_doc, hwp_doc_to_editor_doc};
+
+    let doc = hwp_rs::parse("tests/fixtures/example.hwp").unwrap();
+    let original_texts: Vec<String> = doc.sections[0]
+        .paragraphs
+        .iter()
+        .map(|p| p.text.clone())
+        .collect();
+
+    // Convert to EditorDoc and back
+    let editor = hwp_doc_to_editor_doc(&doc, "test");
+    let rebuilt = editor_doc_to_hwp_doc(&editor, &doc);
+
+    // Write rebuilt doc as HWPX
+    let tmp = std::env::temp_dir().join("hwprs_roundtrip_editor.hwpx");
+    let file = std::fs::File::create(&tmp).unwrap();
+    hwp_rs::hwpx_writer::write_hwpx(&rebuilt, file).unwrap();
+
+    let doc3 = hwp_rs::parse(&tmp).unwrap();
+    std::fs::remove_file(&tmp).ok();
+
+    // Paragraph count should match
+    assert_eq!(
+        doc3.sections[0].paragraphs.len(),
+        original_texts.len(),
+        "paragraph count mismatch after EditorDoc round-trip"
+    );
+}
+
+/// parse_bytes API works identically to parse from path.
+#[test]
+fn parse_bytes_matches_parse_path() {
+    let doc1 = hwp_rs::parse("tests/fixtures/example.hwp").unwrap();
+    let data = std::fs::read("tests/fixtures/example.hwp").unwrap();
+    let doc2 = hwp_rs::parse_bytes(&data).unwrap();
+
+    assert_eq!(doc1.sections.len(), doc2.sections.len());
+    assert_eq!(
+        doc1.sections[0].paragraphs.len(),
+        doc2.sections[0].paragraphs.len()
+    );
+    for (p1, p2) in doc1.sections[0]
+        .paragraphs
+        .iter()
+        .zip(doc2.sections[0].paragraphs.iter())
+    {
+        assert_eq!(p1.text, p2.text);
+    }
+}

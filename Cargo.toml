@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = ["editor", "pdf"]
 editor = ["axum", "tokio", "open", "mime_guess", "reqwest", "futures-util"]
-pdf = ["genpdf"]
+pdf = ["printpdf"]
 wasm = ["wasm-bindgen", "js-sys"]
 
 [dependencies]
@@ -32,7 +32,7 @@ serde_json = "1"
 sha2 = "0.10"
 
 # PDF export
-genpdf = { version = "0.2", optional = true }
+printpdf = { version = "0.7", optional = true }
 
 # Editor feature deps (server-side only)
 axum = { version = "0.8", features = ["multipart"], optional = true }
