@@ -252,6 +252,12 @@ async fn save_handler(
 // ── Claude AI integration ──
 
 #[derive(Deserialize)]
+struct AiMessage {
+    role: String,
+    content: String,
+}
+
+#[derive(Deserialize)]
 struct AiRequest {
     /// "aggregate", "report", "market_research", "custom"
     feature: String,
@@ -260,6 +266,9 @@ struct AiRequest {
     /// Document text context (extracted from editor)
     #[serde(default)]
     document_context: String,
+    /// Previous conversation messages for follow-up
+    #[serde(default)]
+    history: Vec<AiMessage>,
 }
 
 /// Streams Claude API response back to the client via SSE.
@@ -309,14 +318,20 @@ async fn ai_generate_handler(
         ),
     };
 
+    // Build messages array: history + current prompt
+    let mut messages: Vec<serde_json::Value> = body
+        .history
+        .iter()
+        .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+        .collect();
+    messages.push(serde_json::json!({ "role": "user", "content": body.prompt }));
+
     let request_body = serde_json::json!({
         "model": "claude-sonnet-4-20250514",
         "max_tokens": 4096,
         "stream": true,
         "system": system_prompt,
-        "messages": [
-            { "role": "user", "content": body.prompt }
-        ]
+        "messages": messages
     });
 
     let client = reqwest::Client::new();

@@ -561,6 +561,7 @@
       <button id="ai-panel-close">&times;</button>
     </div>
     <div id="ai-panel-body">
+      <div id="ai-history" style="display:none;max-height:200px;overflow-y:auto;border:1px solid #e5e5e5;border-radius:6px;padding:8px;background:#f9fafb;font-size:12px;line-height:1.5;"></div>
       <label style="font-size:13px;font-weight:500;color:#555;">요청 사항</label>
       <textarea id="ai-prompt-area" placeholder="AI에게 요청할 내용을 입력하세요..."></textarea>
       <div style="display:flex;align-items:center;gap:8px;">
@@ -569,6 +570,7 @@
           현재 문서 내용 포함
         </label>
         <div style="flex:1"></div>
+        <button id="ai-clear-history" style="font-size:11px;padding:4px 8px;border:1px solid #d0d0d0;border-radius:4px;background:#fff;cursor:pointer;display:none;">대화 초기화</button>
         <button id="ai-generate-btn">생성</button>
       </div>
       <label style="font-size:13px;font-weight:500;color:#555;">결과</label>
@@ -1994,8 +1996,11 @@
       const aiResult = document.getElementById('ai-result');
       const aiCopyBtn = document.getElementById('ai-copy-btn');
       const aiInsertBtn = document.getElementById('ai-insert-btn');
+      const aiHistoryDiv = document.getElementById('ai-history');
+      const aiClearHistory = document.getElementById('ai-clear-history');
 
       let currentFeature = 'custom';
+      let conversationHistory = []; // {role, content} pairs
 
       const featureLabels = {
         aggregate: 'AI 자료 취합',
@@ -2017,6 +2022,28 @@
       });
       document.addEventListener('click', () => aiDropdown.classList.remove('visible'));
 
+      function renderHistory() {
+        if (conversationHistory.length === 0) {
+          aiHistoryDiv.style.display = 'none';
+          aiClearHistory.style.display = 'none';
+          return;
+        }
+        aiHistoryDiv.style.display = 'block';
+        aiClearHistory.style.display = 'inline-block';
+        aiHistoryDiv.innerHTML = '';
+        for (const msg of conversationHistory) {
+          const div = document.createElement('div');
+          div.style.marginBottom = '6px';
+          const label = msg.role === 'user' ? '나' : 'AI';
+          const color = msg.role === 'user' ? '#2563eb' : '#7c3aed';
+          div.innerHTML = `<span style="font-weight:600;color:${color};">${label}:</span> ${
+            msg.content.length > 120 ? msg.content.substring(0, 120) + '...' : msg.content
+          }`;
+          aiHistoryDiv.appendChild(div);
+        }
+        aiHistoryDiv.scrollTop = aiHistoryDiv.scrollHeight;
+      }
+
       // Menu item click -> open panel
       for (const item of aiDropdown.querySelectorAll('.ai-menu-item')) {
         item.addEventListener('click', () => {
@@ -2026,12 +2053,23 @@
           aiPromptArea.placeholder = featurePlaceholders[currentFeature] || '';
           aiPromptArea.value = '';
           aiResult.textContent = '';
+          conversationHistory = [];
+          renderHistory();
           aiCopyBtn.disabled = true;
           aiInsertBtn.disabled = true;
           aiPanel.classList.add('visible');
           aiPromptArea.focus();
         });
       }
+
+      // Clear conversation history
+      aiClearHistory.addEventListener('click', () => {
+        conversationHistory = [];
+        renderHistory();
+        aiResult.textContent = '';
+        aiCopyBtn.disabled = true;
+        aiInsertBtn.disabled = true;
+      });
 
       // Close panel
       aiPanelClose.addEventListener('click', () => aiPanel.classList.remove('visible'));
@@ -2069,6 +2107,7 @@
               feature: currentFeature,
               prompt: prompt,
               document_context: docCtx,
+              history: conversationHistory,
             }),
           });
 
@@ -2110,6 +2149,12 @@
           }
 
           if (fullText) {
+            // Store in conversation history for follow-up
+            conversationHistory.push({ role: 'user', content: prompt });
+            conversationHistory.push({ role: 'assistant', content: fullText });
+            renderHistory();
+            aiPromptArea.value = '';
+            aiPromptArea.placeholder = '추가 요청이나 수정 사항을 입력하세요...';
             aiCopyBtn.disabled = false;
             aiInsertBtn.disabled = false;
           }
@@ -2133,29 +2178,145 @@
         }
       });
 
+      // Convert markdown line to styled DOM element
+      function markdownLineToDom(line) {
+        const p = document.createElement('div');
+        p.className = 'hwp-para';
+
+        // Headings: ## Title
+        const headingMatch = line.match(/^(#{1,5})\s+(.+)$/);
+        if (headingMatch) {
+          const level = headingMatch[1].length;
+          const sizes = { 1: '20pt', 2: '16pt', 3: '14pt', 4: '12pt', 5: '11pt' };
+          const span = document.createElement('span');
+          span.className = 'hwp-run';
+          span.style.fontSize = sizes[level] || '12pt';
+          span.style.fontWeight = 'bold';
+          span.textContent = headingMatch[2];
+          p.appendChild(span);
+          p.style.marginTop = level <= 2 ? '12px' : '8px';
+          p.style.marginBottom = '4px';
+          return p;
+        }
+
+        // Bullet list: - item or * item
+        const bulletMatch = line.match(/^[\-\*]\s+(.+)$/);
+        if (bulletMatch) {
+          const span = document.createElement('span');
+          span.className = 'hwp-run';
+          span.textContent = '\u2022 ' + bulletMatch[1];
+          p.appendChild(span);
+          p.style.paddingLeft = '16px';
+          return p;
+        }
+
+        // Numbered list: 1. item
+        const numMatch = line.match(/^(\d+)\.\s+(.+)$/);
+        if (numMatch) {
+          const span = document.createElement('span');
+          span.className = 'hwp-run';
+          span.textContent = numMatch[1] + '. ' + numMatch[2];
+          p.appendChild(span);
+          p.style.paddingLeft = '16px';
+          return p;
+        }
+
+        // Inline bold/italic: **bold**, *italic*
+        const parts = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+        if (parts.length > 1) {
+          for (const part of parts) {
+            if (!part) continue;
+            const span = document.createElement('span');
+            span.className = 'hwp-run';
+            if (part.startsWith('**') && part.endsWith('**')) {
+              span.style.fontWeight = 'bold';
+              span.textContent = part.slice(2, -2);
+            } else if (part.startsWith('*') && part.endsWith('*')) {
+              span.style.fontStyle = 'italic';
+              span.textContent = part.slice(1, -1);
+            } else {
+              span.textContent = part;
+            }
+            p.appendChild(span);
+          }
+          return p;
+        }
+
+        // Plain text
+        const span = document.createElement('span');
+        span.className = 'hwp-run';
+        span.textContent = line || '\u200B';
+        p.appendChild(span);
+        return p;
+      }
+
+      // Find the page content and insertion anchor from cursor
+      function findInsertionPoint() {
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0) {
+          const range = sel.getRangeAt(0);
+          let node = range.endContainer;
+          // Walk up to find .hwp-para
+          while (node && !node.classList?.contains('hwp-para')) {
+            node = node.parentElement;
+          }
+          if (node) {
+            const content = node.closest('.hwp-page-content');
+            if (content) return { content, after: node };
+          }
+        }
+        // Fallback: end of first rendered page
+        const content = document.querySelector('.hwp-page-content');
+        return { content, after: null };
+      }
+
       // Insert into document at cursor position
       aiInsertBtn.addEventListener('click', () => {
         const text = aiResult.textContent;
         if (!text) return;
-        // Find the active contenteditable area
-        const pageContent = document.querySelector('.hwp-page-content');
-        if (!pageContent) return;
 
-        // Create paragraphs from the AI text
+        // Push undo snapshot before modifying
+        pushSnapshot();
+
+        const { content, after } = findInsertionPoint();
+        if (!content) return;
+
+        // Build paragraphs with markdown conversion
         const lines = text.split('\n');
-        const fragment = document.createDocumentFragment();
+        // Filter out consecutive empty lines (keep max 1)
+        const filtered = [];
         for (const line of lines) {
-          const p = document.createElement('div');
-          p.className = 'hwp-para';
-          const span = document.createElement('span');
-          span.className = 'hwp-run';
-          span.textContent = line || '\u200B';
-          p.appendChild(span);
-          fragment.appendChild(p);
+          if (line.trim() === '' && filtered.length > 0 && filtered[filtered.length - 1].trim() === '') continue;
+          filtered.push(line);
         }
 
-        // Insert at the end of the first page content
-        pageContent.appendChild(fragment);
+        const fragment = document.createDocumentFragment();
+        for (const line of filtered) {
+          fragment.appendChild(markdownLineToDom(line));
+        }
+
+        // Insert after cursor paragraph, or append to end
+        if (after && after.nextSibling) {
+          content.insertBefore(fragment, after.nextSibling);
+        } else {
+          content.appendChild(fragment);
+        }
+
+        // Sync sectionData for virtual scroll
+        if (sectionData.length > 0) {
+          for (let i = 0; i < sectionData.length; i++) {
+            const wrapper = pageWrappers[i];
+            const pc = wrapper ? wrapper.querySelector('.hwp-page-content') : null;
+            if (pc === content) {
+              const paras = [];
+              for (const div of pc.querySelectorAll(':scope > .hwp-para')) {
+                paras.push(serializeParagraph(div));
+              }
+              sectionData[i].section.paragraphs = paras;
+              break;
+            }
+          }
+        }
 
         // Mark document as modified
         const saveBtn = document.getElementById('save-btn');
