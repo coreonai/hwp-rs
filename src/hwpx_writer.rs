@@ -119,6 +119,15 @@ fn write_content_hpf<W: Write>(w: &mut W, doc: &HwpDocument) -> crate::Result<()
     for i in 0..doc.sections.len() {
         write_manifest_item(&mut xw, &format!("section{}", i), &format!("Contents/section{}.xml", i))?;
     }
+    for entry in &doc.bin_data {
+        let mut item = BytesStart::new("opf:item");
+        item.push_attribute(("id", entry.name.as_str()));
+        item.push_attribute(("href", format!("BinData/{}", entry.name).as_str()));
+        // Guess media type from extension
+        let media = guess_media_type(&entry.name);
+        item.push_attribute(("media-type", media));
+        xw.write_event(Event::Empty(item))?;
+    }
     xw.write_event(Event::End(BytesEnd::new("opf:manifest")))?;
 
     // spine
@@ -137,6 +146,27 @@ fn write_content_hpf<W: Write>(w: &mut W, doc: &HwpDocument) -> crate::Result<()
 
     xw.write_event(Event::End(BytesEnd::new("opf:package")))?;
     Ok(())
+}
+
+fn guess_media_type(name: &str) -> &'static str {
+    let lower = name.to_lowercase();
+    if lower.ends_with(".png") {
+        "image/png"
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".bmp") {
+        "image/bmp"
+    } else if lower.ends_with(".tif") || lower.ends_with(".tiff") {
+        "image/tiff"
+    } else if lower.ends_with(".wmf") {
+        "application/x-wmf"
+    } else if lower.ends_with(".emf") {
+        "application/x-emf"
+    } else {
+        "application/octet-stream"
+    }
 }
 
 fn write_manifest_item<W: Write>(xw: &mut Writer<W>, id: &str, href: &str) -> crate::Result<()> {
@@ -187,6 +217,23 @@ fn write_header_xml<W: Write>(w: &mut W, di: &DocInfo) -> crate::Result<()> {
 
     // styles
     write_styles(&mut xw, di)?;
+
+    // binDataDefs
+    if !di.bin_data_defs.is_empty() {
+        let mut bd = BytesStart::new("hh:binDataDefs");
+        bd.push_attribute(("itemCnt", &*di.bin_data_defs.len().to_string()));
+        xw.write_event(Event::Start(bd))?;
+        for (i, def) in di.bin_data_defs.iter().enumerate() {
+            let mut el = BytesStart::new("hh:binDataDef");
+            el.push_attribute(("id", &*(i + 1).to_string()));
+            el.push_attribute(("storageType", if def.storage_type == 0 { "EMBEDDING" } else { "LINK" }));
+            if !def.extension.is_empty() {
+                el.push_attribute(("extension", def.extension.as_str()));
+            }
+            xw.write_event(Event::Empty(el))?;
+        }
+        xw.write_event(Event::End(BytesEnd::new("hh:binDataDefs")))?;
+    }
 
     xw.write_event(Event::End(BytesEnd::new("hh:refList")))?;
     xw.write_event(Event::End(BytesEnd::new("hh:head")))?;
@@ -374,6 +421,30 @@ fn write_char_shape_attrs(el: &mut BytesStart, cs: &CharShape) {
     if cs.subscript {
         el.push_attribute(("subscript", "1"));
     }
+    if cs.emboss {
+        el.push_attribute(("emboss", "1"));
+    }
+    if cs.engrave {
+        el.push_attribute(("engrave", "1"));
+    }
+    if cs.outline != crate::model::charshape::OutlineType::None {
+        let val = match cs.outline {
+            crate::model::charshape::OutlineType::Solid => "1",
+            crate::model::charshape::OutlineType::Other(n) => {
+                // Avoid a temporary — just use the number directly
+                if n == 0 { "0" } else { "1" }
+            }
+            _ => "0",
+        };
+        el.push_attribute(("outline", val));
+    }
+    if cs.shadow_type != crate::model::charshape::ShadowType::None {
+        el.push_attribute(("shadow", "1"));
+    }
+    if cs.underline_color != 0x000000 {
+        let uc = format!("{:06X}", cs.underline_color);
+        el.push_attribute(("underlineColor", uc.as_str()));
+    }
 }
 
 fn write_para_shapes<W: Write>(xw: &mut Writer<W>, di: &DocInfo) -> crate::Result<()> {
@@ -396,6 +467,18 @@ fn write_para_shapes<W: Write>(xw: &mut Writer<W>, di: &DocInfo) -> crate::Resul
         el.push_attribute(("borderFillId", &*ps.border_fill_id.to_string()));
         el.push_attribute(("headingType", &*ps.heading_type.to_string()));
         el.push_attribute(("headingLevel", &*ps.heading_level.to_string()));
+        if ps.page_break_before {
+            el.push_attribute(("pageBreakBefore", "1"));
+        }
+        if ps.keep_with_next {
+            el.push_attribute(("keepWithNext", "1"));
+        }
+        if ps.keep_together {
+            el.push_attribute(("keepTogether", "1"));
+        }
+        if ps.widow_orphan {
+            el.push_attribute(("widowOrphan", "1"));
+        }
         xw.write_event(Event::Empty(el))?;
     }
 
