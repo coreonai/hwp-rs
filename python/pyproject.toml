@@ -16,6 +16,7 @@ classifiers = [
     "Topic :: Text Processing",
 ]
 keywords = ["hwp", "hwpx", "hancom", "parser", "korean"]
+readme = "README.md"
 
 [project.urls]
 Homepage = "https://github.com/coreonai/hwp-rs"
