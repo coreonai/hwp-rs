@@ -66,6 +66,10 @@ pub mod model;
 #[cfg(feature = "pdf")]
 pub mod pdf_writer;
 
+/// DOCX export via `docx-rs`. Requires the `docx` feature.
+#[cfg(feature = "docx")]
+pub mod docx_writer;
+
 /// WebAssembly bindings. Requires the `wasm` feature.
 #[cfg(feature = "wasm")]
 pub mod wasm;

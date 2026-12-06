@@ -17,6 +17,7 @@ crate-type = ["cdylib", "rlib"]
 default = ["editor", "pdf"]
 editor = ["axum", "tokio", "open", "mime_guess", "reqwest", "futures-util"]
 pdf = ["printpdf"]
+docx = ["dep:docx-rs"]
 wasm = ["wasm-bindgen", "js-sys"]
 
 [dependencies]
@@ -33,6 +34,9 @@ sha2 = "0.10"
 
 # PDF export
 printpdf = { version = "0.7", optional = true, features = ["embedded_images", "font_subsetting"] }
+
+# DOCX export
+docx-rs = { version = "0.4.22", optional = true }
 
 # Editor feature deps (server-side only)
 axum = { version = "0.8", features = ["multipart"], optional = true }
@@ -60,6 +64,11 @@ required-features = ["editor"]
 name = "hwp2pdf"
 path = "src/bin/hwp2pdf.rs"
 required-features = ["pdf"]
+
+[[bin]]
+name = "hwp2docx"
+path = "src/bin/hwp2docx.rs"
+required-features = ["docx"]
 
 [[bin]]
 name = "hwp2text"
