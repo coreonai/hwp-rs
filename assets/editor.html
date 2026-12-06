@@ -465,7 +465,11 @@
         break-after: page;
       }
       .hwp-page-number { display: none; }
+      #toolbar, #find-bar, #ai-panel, #ai-btn, .ai-menu-wrap { display: none !important; }
+      mark.find-hl { background: none !important; }
     }
+    /* Find highlight current */
+    mark.find-current { background: #ff9800 !important; }
   </style>
 </head>
 <body>
@@ -520,6 +524,8 @@
 
     <div style="flex:1"></div>
 
+    <button class="tb-btn" id="btn-find" title="Find / Replace (Ctrl+F)" style="font-size:12px;">&#128269;</button>
+    <button class="tb-btn" id="btn-print" title="Print (Ctrl+P)" style="font-size:12px;">&#128424;</button>
     <button id="pdf-btn" class="tb-btn" title="PDF 내보내기" style="font-size:12px;">PDF</button>
     <div class="ai-menu-wrap">
       <button id="ai-btn">AI</button>
@@ -553,6 +559,18 @@
 
     <span id="status">Loading...</span>
     <button id="save-btn" disabled>Save</button>
+  </div>
+
+  <!-- Find/Replace Bar -->
+  <div id="find-bar" style="display:none;position:sticky;top:40px;z-index:199;background:#f8f9fa;border-bottom:1px solid #d0d0d0;padding:6px 16px;gap:8px;align-items:center;">
+    <input id="find-input" type="text" placeholder="찾기..." style="padding:4px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;width:200px;">
+    <input id="replace-input" type="text" placeholder="바꾸기..." style="padding:4px 8px;border:1px solid #ccc;border-radius:4px;font-size:13px;width:200px;">
+    <button class="tb-btn" id="find-prev" title="Previous" style="font-size:12px;">&#9650;</button>
+    <button class="tb-btn" id="find-next" title="Next" style="font-size:12px;">&#9660;</button>
+    <button class="tb-btn" id="replace-one" style="font-size:12px;">바꾸기</button>
+    <button class="tb-btn" id="replace-all" style="font-size:12px;">모두 바꾸기</button>
+    <span id="find-count" style="font-size:12px;color:#888;min-width:60px;"></span>
+    <button class="tb-btn" id="find-close" style="font-size:14px;">&times;</button>
   </div>
 
   <!-- AI Side Panel -->
@@ -2384,6 +2402,153 @@
         }
       });
     })();
+
+    // ── Find / Replace ──
+    (function() {
+      const findBar = document.getElementById('find-bar');
+      const findInput = document.getElementById('find-input');
+      const replaceInput = document.getElementById('replace-input');
+      const findCount = document.getElementById('find-count');
+      const pagesEl = document.getElementById('pages');
+
+      document.getElementById('btn-find').addEventListener('click', toggleFind);
+      document.getElementById('find-close').addEventListener('click', () => {
+        findBar.style.display = 'none';
+        clearHighlights();
+      });
+      document.getElementById('find-next').addEventListener('click', () => findNav(1));
+      document.getElementById('find-prev').addEventListener('click', () => findNav(-1));
+      document.getElementById('replace-one').addEventListener('click', replaceOne);
+      document.getElementById('replace-all').addEventListener('click', replaceAllFn);
+
+      findInput.addEventListener('input', doFind);
+
+      let highlights = [];
+      let currentIdx = -1;
+
+      function toggleFind() {
+        if (findBar.style.display === 'flex') {
+          findBar.style.display = 'none';
+          clearHighlights();
+        } else {
+          findBar.style.display = 'flex';
+          findInput.focus();
+          findInput.select();
+        }
+      }
+
+      function clearHighlights() {
+        // Remove all mark elements
+        pagesEl.querySelectorAll('mark.find-hl').forEach(m => {
+          const parent = m.parentNode;
+          parent.replaceChild(document.createTextNode(m.textContent), m);
+          parent.normalize();
+        });
+        highlights = [];
+        currentIdx = -1;
+        findCount.textContent = '';
+      }
+
+      function doFind() {
+        clearHighlights();
+        const q = findInput.value;
+        if (!q) return;
+
+        const contents = pagesEl.querySelectorAll('.hwp-page-content');
+        contents.forEach(content => highlightIn(content, q));
+        highlights = Array.from(pagesEl.querySelectorAll('mark.find-hl'));
+        findCount.textContent = highlights.length ? `${highlights.length}개` : '없음';
+        if (highlights.length) {
+          currentIdx = 0;
+          highlights[0].classList.add('find-current');
+          highlights[0].scrollIntoView({block:'center'});
+        }
+      }
+
+      function highlightIn(node, q) {
+        if (node.nodeType === 3) {
+          const idx = node.textContent.toLowerCase().indexOf(q.toLowerCase());
+          if (idx >= 0) {
+            const mark = document.createElement('mark');
+            mark.className = 'find-hl';
+            mark.style.cssText = 'background:#ffeb3b;padding:0;border-radius:2px;';
+            const after = node.splitText(idx);
+            after.splitText(q.length);
+            mark.textContent = after.textContent;
+            after.parentNode.replaceChild(mark, after);
+            // Continue searching in remaining text
+            highlightIn(mark.nextSibling, q);
+          }
+        } else if (node.nodeType === 1 && node.tagName !== 'MARK') {
+          Array.from(node.childNodes).forEach(c => highlightIn(c, q));
+        }
+      }
+
+      function findNav(dir) {
+        if (!highlights.length) return;
+        highlights[currentIdx]?.classList.remove('find-current');
+        currentIdx = (currentIdx + dir + highlights.length) % highlights.length;
+        highlights[currentIdx].classList.add('find-current');
+        highlights[currentIdx].style.background = '#ff9800';
+        highlights.forEach((h,i) => { if(i!==currentIdx) h.style.background='#ffeb3b'; });
+        highlights[currentIdx].scrollIntoView({block:'center'});
+        findCount.textContent = `${currentIdx+1}/${highlights.length}`;
+      }
+
+      function replaceOne() {
+        if (currentIdx < 0 || !highlights.length) return;
+        const mark = highlights[currentIdx];
+        const text = document.createTextNode(replaceInput.value);
+        mark.parentNode.replaceChild(text, mark);
+        text.parentNode.normalize();
+        highlights.splice(currentIdx, 1);
+        if (highlights.length) {
+          currentIdx = currentIdx % highlights.length;
+          highlights[currentIdx].classList.add('find-current');
+          highlights[currentIdx].style.background = '#ff9800';
+          findCount.textContent = `${currentIdx+1}/${highlights.length}`;
+        } else {
+          currentIdx = -1;
+          findCount.textContent = '없음';
+        }
+        syncSectionData();
+      }
+
+      function replaceAllFn() {
+        if (!highlights.length) return;
+        const val = replaceInput.value;
+        highlights.forEach(m => {
+          const text = document.createTextNode(val);
+          m.parentNode.replaceChild(text, m);
+          text.parentNode.normalize();
+        });
+        highlights = [];
+        currentIdx = -1;
+        findCount.textContent = '완료';
+        syncSectionData();
+      }
+
+      // Ctrl+F shortcut
+      document.addEventListener('keydown', e => {
+        if (e.ctrlKey && e.key === 'f') {
+          e.preventDefault();
+          toggleFind();
+        }
+        if (e.key === 'Escape' && findBar.style.display === 'flex') {
+          findBar.style.display = 'none';
+          clearHighlights();
+        }
+      });
+      // Enter in find input → next
+      findInput.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); findNav(e.shiftKey ? -1 : 1); }
+      });
+    })();
+
+    // ── Print ──
+    document.getElementById('btn-print').addEventListener('click', () => {
+      window.print();
+    });
 
     // ── Start ──
     init();
