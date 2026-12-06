@@ -1,9 +1,9 @@
-//! `hwp-rs` — Rust parser for Hancom Office HWP5 (.hwp) and HWPX (.hwpx) documents.
+//! `hwp-rs` — Rust parser for Hancom Office HWP5 (`.hwp`) and HWPX (`.hwpx`) documents.
 //!
 //! Parses both the legacy OLE2-based HWP5 binary format and the modern
 //! ZIP/XML-based HWPX format into a unified [`HwpDocument`] model.
 //!
-//! # Usage
+//! # Quick Start
 //!
 //! ```no_run
 //! use hwp_rs::parse;
@@ -14,18 +14,59 @@
 //!     println!("  Section {}: {} paragraphs", i, sec.paragraphs.len());
 //! }
 //! ```
+//!
+//! # Parse from bytes
+//!
+//! ```no_run
+//! let data = std::fs::read("document.hwp").unwrap();
+//! let doc = hwp_rs::parse_bytes(&data).unwrap();
+//! ```
+//!
+//! # Save as HWPX
+//!
+//! ```no_run
+//! # let doc = hwp_rs::parse("document.hwp").unwrap();
+//! let file = std::fs::File::create("output.hwpx").unwrap();
+//! hwp_rs::hwpx_writer::write_hwpx(&doc, file).unwrap();
+//! ```
+//!
+//! # Export to PDF
+//!
+//! Requires the `pdf` feature (enabled by default).
+//!
+//! ```no_run,ignore
+//! # let doc = hwp_rs::parse("document.hwp").unwrap();
+//! hwp_rs::pdf_writer::write_pdf(&doc, "output.pdf", None, None).unwrap();
+//! ```
+//!
+//! # Features
+//!
+//! | Feature  | Description | Default |
+//! |----------|-------------|---------|
+//! | `editor` | Web-based editor with AI assistant | Yes |
+//! | `pdf`    | PDF export via `printpdf` | Yes |
+//! | `wasm`   | WebAssembly bindings | No |
 
+/// Convert [`HwpDocument`] to/from a browser-friendly JSON structure.
 pub mod editor_doc;
+/// Error types for HWP parsing.
 pub mod error;
+/// HWP5 binary format parser (OLE2/CFB container).
 pub mod hwp5;
+/// HWPX XML format parser (ZIP/OPF container).
 pub mod hwpx;
+/// HWPX writer — serialize [`HwpDocument`] back to ZIP/XML.
 pub mod hwpx_writer;
+/// Markdown-to-HWP paragraph conversion utilities.
 pub mod markdown;
+/// Unified document model shared by both HWP5 and HWPX formats.
 pub mod model;
 
+/// PDF export via `printpdf`. Requires the `pdf` feature.
 #[cfg(feature = "pdf")]
 pub mod pdf_writer;
 
+/// WebAssembly bindings. Requires the `wasm` feature.
 #[cfg(feature = "wasm")]
 pub mod wasm;
 
