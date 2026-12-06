@@ -23,6 +23,9 @@ pub enum HwpError {
     #[error("Encrypted documents are not supported")]
     Encrypted,
 
+    #[error("Invalid format: {0}")]
+    InvalidFormat(String),
+
     #[error("Decompression failed: {0}")]
     Decompress(String),
 

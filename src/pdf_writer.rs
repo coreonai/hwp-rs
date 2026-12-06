@@ -269,6 +269,10 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
                 render_picture(state, shape, hwp);
                 return;
             }
+            Control::ShapeObject(shape) => {
+                render_shape(state, shape);
+                return;
+            }
             Control::Equation(eq) => {
                 state.write_text(&format!("[Equation: {}]", eq.script), 9.0, false);
                 return;
@@ -325,6 +329,145 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
     }
 
     state.write_text(text, font_size, bold);
+}
+
+fn render_shape(state: &mut PdfState, shape: &crate::model::shape::ShapeObject) {
+    use crate::model::shape::ShapeObject;
+    match shape {
+        ShapeObject::Line { x0, y0, x1, y1 } => {
+            let w = (*x1 - *x0).unsigned_abs() as f32 * HWP_TO_MM;
+            let h = (*y1 - *y0).unsigned_abs() as f32 * HWP_TO_MM;
+            let needed = h.max(2.0);
+            state.check_page(needed);
+            let left = state.geom.margin_left;
+            let top = state.y;
+            state.layer.add_line(Line {
+                points: vec![
+                    (Point::new(Mm(left), Mm(top)), false),
+                    (Point::new(Mm(left + w), Mm(top - h)), false),
+                ],
+                is_closed: false,
+            });
+            state.y -= needed + 1.0;
+        }
+        ShapeObject::Rectangle {
+            width, height, ..
+        } => {
+            let w = *width as f32 * HWP_TO_MM;
+            let h = *height as f32 * HWP_TO_MM;
+            let cw = state.geom.content_width();
+            let (rw, rh) = if w > cw {
+                let s = cw / w;
+                (cw, h * s)
+            } else {
+                (w, h)
+            };
+            state.check_page(rh + 1.0);
+            let left = state.geom.margin_left;
+            let top = state.y;
+            state.layer.add_line(Line {
+                points: vec![
+                    (Point::new(Mm(left), Mm(top)), false),
+                    (Point::new(Mm(left + rw), Mm(top)), false),
+                    (Point::new(Mm(left + rw), Mm(top - rh)), false),
+                    (Point::new(Mm(left), Mm(top - rh)), false),
+                ],
+                is_closed: true,
+            });
+            state.y -= rh + 1.0;
+        }
+        ShapeObject::Ellipse {
+            width, height, ..
+        } => {
+            // Approximate ellipse with polygon segments
+            let w = *width as f32 * HWP_TO_MM;
+            let h = *height as f32 * HWP_TO_MM;
+            let cw = state.geom.content_width();
+            let (rw, rh) = if w > cw {
+                let s = cw / w;
+                (cw, h * s)
+            } else {
+                (w, h)
+            };
+            state.check_page(rh + 1.0);
+            let cx = state.geom.margin_left + rw / 2.0;
+            let cy = state.y - rh / 2.0;
+            let segments = 24;
+            let points: Vec<(Point, bool)> = (0..segments)
+                .map(|i| {
+                    let angle = 2.0 * std::f32::consts::PI * i as f32 / segments as f32;
+                    let px = cx + (rw / 2.0) * angle.cos();
+                    let py = cy + (rh / 2.0) * angle.sin();
+                    (Point::new(Mm(px), Mm(py)), false)
+                })
+                .collect();
+            state.layer.add_line(Line {
+                points,
+                is_closed: true,
+            });
+            state.y -= rh + 1.0;
+        }
+        ShapeObject::Polygon { points } => {
+            if points.is_empty() {
+                return;
+            }
+            let min_y = points.iter().map(|(_, y)| *y).min().unwrap_or(0);
+            let max_y = points.iter().map(|(_, y)| *y).max().unwrap_or(0);
+            let min_x = points.iter().map(|(x, _)| *x).min().unwrap_or(0);
+            let h = (max_y - min_y) as f32 * HWP_TO_MM;
+            state.check_page(h + 1.0);
+            let left = state.geom.margin_left;
+            let top = state.y;
+            let pdf_points: Vec<(Point, bool)> = points
+                .iter()
+                .map(|(x, y)| {
+                    let px = left + (*x - min_x) as f32 * HWP_TO_MM;
+                    let py = top - (*y - min_y) as f32 * HWP_TO_MM;
+                    (Point::new(Mm(px), Mm(py)), false)
+                })
+                .collect();
+            state.layer.add_line(Line {
+                points: pdf_points,
+                is_closed: true,
+            });
+            state.y -= h + 1.0;
+        }
+        ShapeObject::Curve { points } => {
+            if points.is_empty() {
+                return;
+            }
+            let min_y = points.iter().map(|(_, y)| *y).min().unwrap_or(0);
+            let max_y = points.iter().map(|(_, y)| *y).max().unwrap_or(0);
+            let min_x = points.iter().map(|(x, _)| *x).min().unwrap_or(0);
+            let h = (max_y - min_y) as f32 * HWP_TO_MM;
+            state.check_page(h + 1.0);
+            let left = state.geom.margin_left;
+            let top = state.y;
+            // Render curve as polyline (Bézier not supported by printpdf Line)
+            let pdf_points: Vec<(Point, bool)> = points
+                .iter()
+                .map(|(x, y)| {
+                    let px = left + (*x - min_x) as f32 * HWP_TO_MM;
+                    let py = top - (*y - min_y) as f32 * HWP_TO_MM;
+                    (Point::new(Mm(px), Mm(py)), false)
+                })
+                .collect();
+            state.layer.add_line(Line {
+                points: pdf_points,
+                is_closed: false,
+            });
+            state.y -= h + 1.0;
+        }
+        ShapeObject::Container { children } => {
+            for child in children {
+                render_shape(state, child);
+            }
+        }
+        _ => {
+            // Ole and other unknown types: placeholder
+            state.write_text("[Shape]", 9.0, false);
+        }
+    }
 }
 
 fn render_picture(

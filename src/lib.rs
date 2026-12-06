@@ -114,6 +114,13 @@ pub fn parse_hwpx<R: Read + Seek>(reader: R) -> Result<HwpDocument> {
     hwpx::parse_hwpx(reader)
 }
 
+/// Parse an encrypted HWP5 document with a password.
+pub fn parse_with_password<P: AsRef<Path>>(path: P, password: &str) -> Result<HwpDocument> {
+    let file = File::open(path.as_ref())?;
+    let reader = BufReader::new(file);
+    hwp5::parse_hwp5_with_password(reader, password)
+}
+
 /// Parse an HWP document from a byte slice, auto-detecting the format.
 pub fn parse_bytes(data: &[u8]) -> Result<HwpDocument> {
     let cursor = std::io::Cursor::new(data);

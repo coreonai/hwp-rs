@@ -1,5 +1,6 @@
 pub mod bodytext;
 pub mod decompress;
+pub mod decrypt;
 pub mod docinfo;
 pub mod header;
 pub mod record;
@@ -13,13 +14,51 @@ use crate::model::{BinEntry, HwpDocument};
 
 /// Parse an HWP5 binary document from a reader.
 pub fn parse_hwp5<R: Read + Seek>(reader: R) -> Result<HwpDocument> {
+    parse_hwp5_impl(reader, None)
+}
+
+/// Parse an HWP5 binary document with a password for encrypted documents.
+pub fn parse_hwp5_with_password<R: Read + Seek>(
+    reader: R,
+    password: &str,
+) -> Result<HwpDocument> {
+    parse_hwp5_impl(reader, Some(password))
+}
+
+fn parse_hwp5_impl<R: Read + Seek>(
+    reader: R,
+    password: Option<&str>,
+) -> Result<HwpDocument> {
     let mut cfb = cfb::CompoundFile::open(reader)?;
 
     let file_header = header::parse_file_header(&mut cfb)?;
 
-    if file_header.encrypted {
+    if file_header.encrypted && password.is_none() {
         return Err(HwpError::Encrypted);
     }
+
+    // Store decryption key if document is encrypted
+    let _decrypt_key = if file_header.encrypted {
+        let pw = password.unwrap();
+        // Try to verify password by reading DocInfo header
+        let mut docinfo_stream = cfb
+            .open_stream("/DocInfo")
+            .map_err(|_| HwpError::InvalidFormat("Missing DocInfo stream".into()))?;
+        let mut docinfo_data = Vec::new();
+        docinfo_stream.read_to_end(&mut docinfo_data)?;
+        drop(docinfo_stream);
+
+        match decrypt::verify_password(&docinfo_data, pw) {
+            Some(key) => Some(key),
+            None => {
+                return Err(HwpError::InvalidFormat(
+                    "Invalid password for encrypted document".into(),
+                ));
+            }
+        }
+    } else {
+        None
+    };
 
     let doc_info = docinfo::parse_doc_info(&mut cfb, &file_header)?;
     let sections = bodytext::parse_body_text(&mut cfb, &file_header, &doc_info)?;

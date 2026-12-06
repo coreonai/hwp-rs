@@ -312,6 +312,38 @@
     }
     #ruler-v canvas { position: absolute; top: 0; left: 0; display: block; }
     #pages-wrapper { flex: 1; min-width: 0; }
+
+    /* ── Section tabs ── */
+    #section-tabs {
+      display: none; /* shown only when >1 section */
+      align-items: center; gap: 0;
+      padding: 0 16px;
+      background: #f0f0f0;
+      border-bottom: 1px solid #d0d0d0;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+    .sec-tab {
+      display: inline-flex; align-items: center; gap: 4px;
+      padding: 6px 16px;
+      font-size: 13px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-bottom: none;
+      border-radius: 6px 6px 0 0;
+      background: transparent;
+      color: #555;
+      user-select: none;
+      position: relative;
+      top: 1px;
+    }
+    .sec-tab:hover { background: #e4e4e4; }
+    .sec-tab.active {
+      background: #fff;
+      color: #111;
+      border-color: #d0d0d0;
+      font-weight: 600;
+    }
     .ruler-marker {
       position: absolute;
       top: 0;
@@ -601,6 +633,9 @@
     </div>
   </div>
 
+  <!-- Section tabs (shown when multiple sections) -->
+  <div id="section-tabs"></div>
+
   <!-- Horizontal ruler (sticky below toolbar) -->
   <div id="ruler-row">
     <div id="ruler-corner"></div>
@@ -873,6 +908,7 @@
       try {
         const res = await fetch('/api/document');
         editorDoc = await res.json();
+        buildSectionTabs(editorDoc);
         renderDocument(editorDoc);
         undoStack = []; redoStack = []; updateUndoRedoBtns();
         // Update margins from page_def and init rulers
@@ -893,6 +929,48 @@
         status.className = 'error';
         console.error(e);
       }
+    }
+
+    // ── Section tabs ──
+    let activeSectionIndex = -1; // -1 means show all
+
+    function buildSectionTabs(doc) {
+      const tabBar = document.getElementById('section-tabs');
+      tabBar.innerHTML = '';
+      if (doc.sections.length <= 1) {
+        tabBar.style.display = 'none';
+        activeSectionIndex = -1;
+        return;
+      }
+      tabBar.style.display = 'flex';
+
+      // "All" tab
+      const allTab = document.createElement('div');
+      allTab.className = 'sec-tab active';
+      allTab.textContent = '전체';
+      allTab.dataset.idx = '-1';
+      allTab.onclick = () => switchSection(-1);
+      tabBar.appendChild(allTab);
+
+      doc.sections.forEach((sec, i) => {
+        const tab = document.createElement('div');
+        tab.className = 'sec-tab';
+        tab.textContent = '구역 ' + (i + 1);
+        tab.dataset.idx = i;
+        tab.onclick = () => switchSection(i);
+        tabBar.appendChild(tab);
+      });
+      activeSectionIndex = -1;
+    }
+
+    function switchSection(idx) {
+      activeSectionIndex = idx;
+      // Update tab active state
+      document.querySelectorAll('.sec-tab').forEach(t => {
+        t.classList.toggle('active', parseInt(t.dataset.idx) === idx);
+      });
+      // Re-render with filtered sections
+      renderDocument(editorDoc);
     }
 
     // ── Render ──
@@ -921,7 +999,10 @@
       // Split sections at explicit page breaks (page_break control or page_break_before para attr)
       // Each resulting "virtual section" becomes one rendered page
       const virtualSections = [];
-      for (const section of doc.sections) {
+      const sectionsToRender = activeSectionIndex >= 0
+        ? [doc.sections[activeSectionIndex]]
+        : doc.sections;
+      for (const section of sectionsToRender) {
         let currentParas = [];
         for (const para of section.paragraphs) {
           const hasPageBreak = para.controls.some(c => c.type === 'page_break');
