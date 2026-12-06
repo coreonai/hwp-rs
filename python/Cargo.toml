@@ -1,0 +1,16 @@
+[package]
+name = "hwp-python"
+version = "0.1.0"
+edition = "2021"
+description = "Python bindings for hwp-rs HWP/HWPX parser"
+license = "MIT"
+publish = false
+
+[lib]
+name = "hwp_rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+pyo3 = { version = "0.23", features = ["extension-module"] }
+hwp_parser = { path = "..", default-features = false, package = "hwp-rs" }
+serde_json = "1"

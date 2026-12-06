@@ -1,0 +1,27 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "hwp-rs"
+version = "0.1.0"
+description = "Python bindings for hwp-rs HWP/HWPX parser"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Text Processing",
+]
+keywords = ["hwp", "hwpx", "hancom", "parser", "korean"]
+
+[project.urls]
+Homepage = "https://github.com/coreonai/hwp-rs"
+Repository = "https://github.com/coreonai/hwp-rs"
+
+[tool.maturin]
+manifest-path = "Cargo.toml"
+module-name = "hwp_rs"
+features = []
