@@ -78,8 +78,16 @@ impl<'a> Iterator for RecordIter<'a> {
 }
 
 /// Collect all records from raw bytes.
+///
+/// Pre-allocates based on data size for fewer reallocations.
 pub fn parse_records(data: &[u8]) -> Result<Vec<Record>> {
-    RecordIter::new(data).collect()
+    // Average record is ~40 bytes (4-byte header + ~36 payload), estimate capacity
+    let estimated = (data.len() / 40).max(16);
+    let mut records = Vec::with_capacity(estimated);
+    for record in RecordIter::new(data) {
+        records.push(record?);
+    }
+    Ok(records)
 }
 
 #[cfg(test)]

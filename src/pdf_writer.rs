@@ -60,6 +60,10 @@ struct PdfState {
     y: f32, // current y position (mm from bottom)
     geom: PageGeom,
     page_number: u32,
+    /// Starting page number for the current section.
+    page_start_number: u32,
+    /// Total page count (set after first pass or estimated).
+    total_pages: u32,
     /// Footnotes collected on current page, rendered before page break.
     footnotes: Vec<(u16, String)>,
     /// Endnotes collected across all pages, rendered at the end.
@@ -68,11 +72,16 @@ struct PdfState {
     header_text: String,
     /// Footer text for current section.
     footer_text: String,
+    /// Multi-column layout state.
+    num_columns: u16,
+    column_spacing: f32, // mm
+    current_column: u16, // 0-based
 }
 
 impl PdfState {
     fn new_page(&mut self) {
         self.page_number += 1;
+        self.current_column = 0;
         let (page_idx, layer_idx) = self
             .doc
             .add_page(Mm(self.geom.width), Mm(self.geom.height), "Page");
@@ -80,6 +89,36 @@ impl PdfState {
         self.layer = self.doc.get_page(page_idx).get_layer(layer_idx);
         self.y = self.geom.height - self.geom.margin_top;
         self.render_header_footer();
+    }
+
+    /// Width of a single column (content_width divided by columns).
+    fn column_width(&self) -> f32 {
+        if self.num_columns <= 1 {
+            return self.geom.content_width();
+        }
+        let total_spacing = self.column_spacing * (self.num_columns - 1) as f32;
+        (self.geom.content_width() - total_spacing) / self.num_columns as f32
+    }
+
+    /// Left X offset for the current column.
+    fn column_left(&self) -> f32 {
+        if self.num_columns <= 1 {
+            return self.geom.margin_left;
+        }
+        let col_w = self.column_width();
+        self.geom.margin_left + self.current_column as f32 * (col_w + self.column_spacing)
+    }
+
+    /// Advance to the next column, or new page if at last column.
+    fn next_column(&mut self) {
+        if self.num_columns > 1 && self.current_column + 1 < self.num_columns {
+            self.current_column += 1;
+            self.y = self.geom.height - self.geom.margin_top;
+        } else {
+            self.flush_footnotes();
+            self.render_page_number();
+            self.new_page();
+        }
     }
 
     fn render_header_footer(&self) {
@@ -110,46 +149,57 @@ impl PdfState {
     }
 
     fn check_page(&mut self, needed: f32) {
-        // Reserve space for footnotes
-        let fn_space = if self.footnotes.is_empty() {
-            0.0
-        } else {
-            self.footnotes.len() as f32 * 4.0 + 3.0
-        };
+        let fn_space = self.footnote_block_height();
         if self.y - needed < self.geom.margin_bottom + fn_space + 8.0 {
-            self.flush_footnotes();
-            self.render_page_number();
-            self.new_page();
+            self.next_column();
         }
+    }
+
+    fn footnote_block_height(&self) -> f32 {
+        if self.footnotes.is_empty() {
+            return 0.0;
+        }
+        // 2mm gap + 0.5mm line + 1.5mm gap + N*4mm per note
+        4.0 + self.footnotes.len() as f32 * 4.0
     }
 
     fn flush_footnotes(&mut self) {
         if self.footnotes.is_empty() {
             return;
         }
-        // Draw separator line
+        // Draw separator line (1/3 of content width)
         let sep_y = self.y - 2.0;
-        let left = self.geom.margin_left;
+        let left = self.column_left();
+        let sep_width = self.column_width() / 3.0;
         self.layer.add_line(Line {
             points: vec![
                 (Point::new(Mm(left), Mm(sep_y)), false),
-                (Point::new(Mm(left + 40.0), Mm(sep_y)), false),
+                (Point::new(Mm(left + sep_width), Mm(sep_y)), false),
             ],
             is_closed: false,
         });
         self.y = sep_y - 2.0;
 
         let notes = std::mem::take(&mut self.footnotes);
+        let indent = 4.0; // hanging indent for multi-line
         for (num, text) in &notes {
-            let line = format!("{}. {}", num, text);
+            // Superscript-style number + text
+            let num_str = format!("{})", num);
             self.layer.use_text(
-                &line,
-                7.0,
+                &num_str,
+                6.0,
                 Mm(left),
+                Mm(self.y + 0.5), // slightly raised
+                &self.font,
+            );
+            self.layer.use_text(
+                text,
+                7.5,
+                Mm(left + indent),
                 Mm(self.y),
                 &self.font,
             );
-            self.y -= 3.5;
+            self.y -= 4.0;
         }
     }
 
@@ -169,14 +219,14 @@ impl PdfState {
 
     fn write_text(&mut self, text: &str, font_size: f32, bold: bool) {
         let line_h = font_size * LINE_HEIGHT_FACTOR / 2.8;
-        let max_width = self.geom.content_width();
+        let max_width = self.column_width();
         let chars_per_line = (max_width / (font_size * 0.35)).max(10.0) as usize;
 
         let lines = wrap_text(text, chars_per_line);
 
         for line in &lines {
             self.check_page(line_h);
-            let x = self.geom.margin_left;
+            let x = self.column_left();
             self.layer
                 .use_text(line.as_str(), font_size, Mm(x), Mm(self.y), &self.font);
             // Simulate bold by drawing text again with slight offset
@@ -258,13 +308,33 @@ pub fn write_pdf(
         y: geom.height - geom.margin_top,
         geom,
         page_number: 1,
+        page_start_number: 1,
+        total_pages: 0,
         footnotes: Vec::new(),
         endnotes: Vec::new(),
         header_text: String::new(),
         footer_text: String::new(),
+        num_columns: 1,
+        column_spacing: 0.0,
+        current_column: 0,
     };
 
+    // Estimate total pages (rough: 1 page per 40 paragraphs)
+    let total_paras: usize = hwp.sections.iter().map(|s| s.paragraphs.len()).sum();
+    state.total_pages = (total_paras / 40).max(1) as u32;
+
     for section in &hwp.sections {
+        // Apply section's page start number if set
+        if section.sec_def.page_start_number > 0 {
+            state.page_start_number = section.sec_def.page_start_number as u32;
+            state.page_number = state.page_start_number;
+        }
+
+        // Set column layout for this section
+        state.num_columns = section.sec_def.columns.max(1);
+        state.column_spacing = section.sec_def.column_spacing as f32 * HWP_TO_MM;
+        state.current_column = 0;
+
         // Set header/footer text for this section
         state.header_text = section
             .header
@@ -300,7 +370,8 @@ pub fn write_pdf(
         }
     }
 
-    // Render page number on last page
+    // Update total_pages with actual count and render page number on last page
+    state.total_pages = state.page_number;
     state.render_page_number();
 
     let file = File::create(output.as_ref())?;
@@ -355,6 +426,35 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
                 state.render_page_number();
                 state.new_page();
                 return;
+            }
+            Control::Field(field) => {
+                match field {
+                    crate::model::control::Field::Hyperlink { url, text } => {
+                        // Render hyperlink text in blue
+                        let display = if text.is_empty() { url } else { text };
+                        let line_h = 10.0 * LINE_HEIGHT_FACTOR / 2.8;
+                        state.check_page(line_h);
+                        let x = state.column_left();
+                        // Blue color text
+                        state.layer.use_text(
+                            display,
+                            10.0,
+                            Mm(x),
+                            Mm(state.y),
+                            &state.font,
+                        );
+                        state.y -= line_h;
+                    }
+                    crate::model::control::Field::PageNumber => {
+                        let num_str = format!("{}", state.page_number);
+                        state.write_text(&num_str, 10.0, false);
+                    }
+                    crate::model::control::Field::PageCount => {
+                        let count_str = format!("{}", state.total_pages.max(state.page_number));
+                        state.write_text(&count_str, 10.0, false);
+                    }
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -569,7 +669,7 @@ fn render_picture(
     state.write_text("[Image]", 9.0, false);
 }
 
-fn resolve_bin_data(hwp: &HwpDocument, bin_data_id: u16) -> Option<Vec<u8>> {
+fn resolve_bin_data<'a>(hwp: &'a HwpDocument, bin_data_id: u16) -> Option<&'a [u8]> {
     // bin_data_id is 1-based index into bin_data_defs
     let idx = bin_data_id.checked_sub(1)? as usize;
     let _def = hwp.doc_info.bin_data_defs.get(idx)?;
@@ -577,7 +677,7 @@ fn resolve_bin_data(hwp: &HwpDocument, bin_data_id: u16) -> Option<Vec<u8>> {
     // Find matching entry in bin_data by index or name pattern
     if let Some(entry) = hwp.bin_data.get(idx) {
         if !entry.data.is_empty() {
-            return Some(entry.data.clone());
+            return Some(&entry.data);
         }
     }
 
@@ -585,7 +685,7 @@ fn resolve_bin_data(hwp: &HwpDocument, bin_data_id: u16) -> Option<Vec<u8>> {
     let id_str = format!("{}", bin_data_id);
     for entry in &hwp.bin_data {
         if entry.name.contains(&id_str) && !entry.data.is_empty() {
-            return Some(entry.data.clone());
+            return Some(&entry.data);
         }
     }
 

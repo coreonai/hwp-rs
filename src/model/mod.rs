@@ -21,6 +21,37 @@ pub struct HwpDocument {
     pub doc_info: DocInfo,
     pub sections: Vec<Section>,
     pub bin_data: Vec<BinEntry>,
+    /// Document summary metadata.
+    #[serde(skip_serializing_if = "DocumentMeta::is_empty")]
+    pub meta: DocumentMeta,
+}
+
+/// Document metadata (title, author, date, etc.).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct DocumentMeta {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub subject: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub author: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub date: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub keywords: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+impl DocumentMeta {
+    pub fn is_empty(&self) -> bool {
+        self.title.is_empty()
+            && self.subject.is_empty()
+            && self.author.is_empty()
+            && self.date.is_empty()
+            && self.keywords.is_empty()
+            && self.description.is_empty()
+    }
 }
 
 /// File header metadata.

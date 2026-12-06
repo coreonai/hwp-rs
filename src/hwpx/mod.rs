@@ -554,6 +554,8 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
 
     // Footnote/endnote parsing state
     let mut footnote_state: Option<FootnoteBuildState> = None;
+    // Header/footer parsing state: 0=none, 1=header, 2=footer
+    let mut hf_mode: u8 = 0;
 
     let mut buf = Vec::new();
 
@@ -614,13 +616,22 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                         }
                     }
 
+                    // Header/footer: <hp:masterPage> contains <hp:header>/<hp:footer>
+                    b"header" | b"HEADER" => {
+                        hf_mode = 1; // collecting header paragraphs
+                    }
+                    b"footer" | b"FOOTER" => {
+                        hf_mode = 2; // collecting footer paragraphs
+                    }
+
                     // Paragraphs: <hp:p> → local name "p"
                     b"p" | b"P" | b"PARA" => {
                         // Flush previous paragraph
-                        flush_para(
+                        flush_para_hf(
                             &mut current_para,
                             &mut current_cell,
                             &mut section,
+                            hf_mode,
                         );
                         let mut para = Paragraph::default();
                         if let Some(id) = attr_parse::<u32>(e, b"paraPrIDRef")
@@ -799,12 +810,23 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                                 }
                             }
                         } else {
-                            flush_para(
+                            flush_para_hf(
                                 &mut current_para,
                                 &mut current_cell,
                                 &mut section,
+                                hf_mode,
                             );
                         }
+                    }
+                    b"header" | b"HEADER" | b"footer" | b"FOOTER" => {
+                        // End of header/footer block
+                        flush_para_hf(
+                            &mut current_para,
+                            &mut current_cell,
+                            &mut section,
+                            hf_mode,
+                        );
+                        hf_mode = 0;
                     }
                     b"subList" => {
                         if let Some(ref mut fs) = footnote_state {
@@ -909,9 +931,22 @@ fn flush_para(
     current_cell: &mut Option<Cell>,
     section: &mut Section,
 ) {
+    flush_para_hf(current_para, current_cell, section, 0);
+}
+
+fn flush_para_hf(
+    current_para: &mut Option<Paragraph>,
+    current_cell: &mut Option<Cell>,
+    section: &mut Section,
+    hf_mode: u8,
+) {
     if let Some(para) = current_para.take() {
         if let Some(ref mut cell) = current_cell {
             cell.paragraphs.push(para);
+        } else if hf_mode == 1 {
+            section.header.push(para);
+        } else if hf_mode == 2 {
+            section.footer.push(para);
         } else {
             section.paragraphs.push(para);
         }

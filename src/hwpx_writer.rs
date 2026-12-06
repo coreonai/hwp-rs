@@ -577,7 +577,7 @@ fn write_paragraph<W: Write>(
         // Single run for entire text
         xw.write_event(Event::Start(BytesStart::new("hp:run")))?;
         if include_sec_pr {
-            write_sec_pr(xw, section)?;
+            write_sec_pr(xw, section, di)?;
         }
         xw.write_event(Event::Start(BytesStart::new("hp:t")))?;
         xw.write_event(Event::Text(BytesText::new(&para.text)))?;
@@ -602,7 +602,7 @@ fn write_paragraph<W: Write>(
             xw.write_event(Event::Start(run_el))?;
 
             if include_sec_pr && ri == 0 {
-                write_sec_pr(xw, section)?;
+                write_sec_pr(xw, section, di)?;
             }
 
             if !text.is_empty() {
@@ -629,7 +629,7 @@ fn write_paragraph<W: Write>(
     Ok(())
 }
 
-fn write_sec_pr<W: Write>(xw: &mut Writer<W>, section: &Section) -> crate::Result<()> {
+fn write_sec_pr<W: Write>(xw: &mut Writer<W>, section: &Section, di: &DocInfo) -> crate::Result<()> {
     let pd = &section.sec_def.page_def;
 
     let mut sp = BytesStart::new("hp:secPr");
@@ -655,6 +655,25 @@ fn write_sec_pr<W: Write>(xw: &mut Writer<W>, section: &Section) -> crate::Resul
     xw.write_event(Event::Empty(margin))?;
 
     xw.write_event(Event::End(BytesEnd::new("hp:pagePr")))?;
+
+    // Write header if present
+    if !section.header.is_empty() {
+        xw.write_event(Event::Start(BytesStart::new("hp:header")))?;
+        for para in &section.header {
+            write_paragraph(xw, para, &di, section, false)?;
+        }
+        xw.write_event(Event::End(BytesEnd::new("hp:header")))?;
+    }
+
+    // Write footer if present
+    if !section.footer.is_empty() {
+        xw.write_event(Event::Start(BytesStart::new("hp:footer")))?;
+        for para in &section.footer {
+            write_paragraph(xw, para, &di, section, false)?;
+        }
+        xw.write_event(Event::End(BytesEnd::new("hp:footer")))?;
+    }
+
     xw.write_event(Event::End(BytesEnd::new("hp:secPr")))?;
     Ok(())
 }

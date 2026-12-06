@@ -2,6 +2,7 @@
 name = "hwp-rs"
 version = "0.2.0"
 edition = "2021"
+rust-version = "1.70"
 description = "Rust parser for Hancom Office HWP5 (.hwp) and HWPX (.hwpx) documents"
 license = "MIT"
 repository = "https://github.com/coreonai/hwp-rs"
@@ -11,7 +12,9 @@ categories = ["parser-implementations", "text-processing"]
 readme = "README.md"
 
 [lib]
+# cdylib needed for WASM; rlib is the standard Rust library
 crate-type = ["cdylib", "rlib"]
+# Note: when publishing to crates.io, remove "cdylib" if not building WASM
 
 [features]
 default = ["editor", "pdf"]

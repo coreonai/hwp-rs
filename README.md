@@ -13,7 +13,13 @@ Parses both the legacy OLE2-based binary format and the modern ZIP/XML-based for
 - **HWPX XML** (`.hwpx`): ZIP + OPF manifest, namespaced HWPML XML parsing
 - **Unified Model**: Both formats map to the same `HwpDocument` struct
 - **HWPX Writer**: Save back to HWPX format with full round-trip support
-- **PDF Export**: Convert HWP documents to PDF (`pdf` feature)
+- **PDF Export**: Convert HWP documents to PDF with images, tables, shapes, footnotes, multi-column layout (`pdf` feature)
+- **DOCX Export**: Convert to Word format with images, tables, hyperlinks (`docx` feature)
+- **Encrypted Documents**: Password-based decryption of HWP5 files
+- **Document Metadata**: Title, author, subject, keywords from OLE Property Set
+- **Table of Contents**: Auto-generate TOC from heading styles and font sizes
+- **Header/Footer**: Parse and render document headers and footers
+- **Hyperlinks**: Inline hyperlink rendering in PDF and DOCX
 - **WebAssembly**: Parse HWP files directly in the browser (`wasm` feature)
 - **Web Editor**: Built-in browser editor with AI assistant (`editor` feature)
 
@@ -21,13 +27,19 @@ Parses both the legacy OLE2-based binary format and the modern ZIP/XML-based for
 
 ```toml
 [dependencies]
-hwp-rs = "0.1"
+hwp-rs = "0.2"
 ```
 
 Library-only (no editor/server dependencies):
 ```toml
 [dependencies]
-hwp-rs = { version = "0.1", default-features = false }
+hwp-rs = { version = "0.2", default-features = false }
+```
+
+With DOCX export:
+```toml
+[dependencies]
+hwp-rs = { version = "0.2", features = ["docx"] }
 ```
 
 ## Quick Start
@@ -80,6 +92,30 @@ cargo run --bin json_dump -- document.hwpx
 ```bash
 cargo run --bin hwp2pdf -- document.hwp
 cargo run --bin hwp2pdf -- document.hwp output.pdf --font-dir /path/to/fonts --font-name NotoSansKR
+```
+
+### `hwp2docx` — Convert HWP to DOCX
+
+```bash
+cargo run --features docx --bin hwp2docx -- document.hwp output.docx
+```
+
+### `hwp_info` — Display document metadata and structure
+
+```bash
+cargo run --bin hwp_info -- document.hwp
+```
+
+### `hwp_grep` — Search text in HWP/HWPX files
+
+```bash
+cargo run --bin hwp_grep -- "search term" *.hwp
+```
+
+### `hwp2text` — Extract plain text
+
+```bash
+cargo run --bin hwp2text -- document.hwp
 ```
 
 ### `hwp_edit` — Browser-based editor
@@ -138,6 +174,7 @@ HwpDocument
 |       +-- style_id
 |       +-- controls[]        (Table, Picture, Equation, Field, Bookmark, FootnoteEndnote, ...)
 +-- bin_data[]                (embedded images, OLE objects)
++-- meta: DocumentMeta        (title, author, subject, keywords, description)
 ```
 
 ## Supported Formats
@@ -160,9 +197,9 @@ HwpDocument
 
 ## Limitations
 
-- Encrypted documents are rejected (`HwpError::Encrypted`)
+- Encrypted documents require the correct password (password-based decryption supported)
 - Distributed/DRM documents are not supported
-- Drawing shapes are modeled but not fully rendered in PDF export
+- Complex drawing shapes (OLE, connectors) are rendered as placeholders
 - PDF export requires a Korean TrueType font for CJK text display
 
 ## License

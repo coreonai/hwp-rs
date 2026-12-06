@@ -616,7 +616,8 @@ fn parse_para_header(data: &[u8]) -> Result<Paragraph> {
 /// index in the output text. This mapping is needed because extended control
 /// characters occupy 8 positions in the stream but produce 0-1 output chars.
 fn parse_para_text(data: &[u8]) -> Result<(String, Vec<u32>)> {
-    let mut text = String::new();
+    let u16_count = data.len() / 2;
+    let mut text = String::with_capacity(u16_count);
     let u16s: Vec<u16> = data
         .chunks_exact(2)
         .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
@@ -697,7 +698,7 @@ fn parse_para_text(data: &[u8]) -> Result<(String, Vec<u32>)> {
 
 /// Parse PARA_CHAR_SHAPE record: array of (position_u32, charShapeID_u32) pairs.
 fn parse_para_char_shape(data: &[u8]) -> Result<Vec<CharRun>> {
-    let mut runs = Vec::new();
+    let mut runs = Vec::with_capacity(data.len() / 8);
     let mut c = Cursor::new(data);
 
     while (c.position() as usize) + 8 <= data.len() {

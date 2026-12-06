@@ -82,24 +82,44 @@ fn render_paragraph(
                 return docx.add_paragraph(p);
             }
             Control::FootnoteEndnote(fn_en) => {
-                // Add footnote reference inline
+                let label = if fn_en.is_endnote { "Endnote" } else { "Footnote" };
                 let text: String = fn_en
                     .paragraphs
                     .iter()
                     .map(|p| p.text.as_str())
                     .collect::<Vec<_>>()
                     .join(" ");
-                let p = Paragraph::new().add_run(
-                    Run::new()
-                        .add_text(format!("[{}] {}", fn_en.number, text))
-                        .size(16) // 8pt in half-points
-                        .italic(),
-                );
-                return docx.add_paragraph(p);
+                // Superscript reference number + footnote text below
+                let ref_run = Run::new()
+                    .add_text(format!("{}", fn_en.number))
+                    .size(14)
+                    .vanish(); // mark reference
+                let note_p = Paragraph::new()
+                    .add_run(ref_run)
+                    .add_run(
+                        Run::new()
+                            .add_text(format!(" [{} {}] {}", label, fn_en.number, text))
+                            .size(16)
+                            .italic()
+                            .color("666666"),
+                    );
+                return docx.add_paragraph(note_p);
             }
             Control::PageBreak => {
                 let p = Paragraph::new().page_break_before(true);
                 return docx.add_paragraph(p);
+            }
+            Control::Field(field) => {
+                match field {
+                    crate::model::control::Field::Hyperlink { url, text } => {
+                        let display = if text.is_empty() { url } else { text };
+                        let link = Hyperlink::new(url, HyperlinkType::External)
+                            .add_run(Run::new().add_text(display).color("0563C1").underline("single"));
+                        let p = Paragraph::new().add_hyperlink(link);
+                        return docx.add_paragraph(p);
+                    }
+                    _ => {}
+                }
             }
             _ => {}
         }
@@ -222,18 +242,18 @@ fn render_shape(docx: Docx, shape: &crate::model::shape::ShapeObject, hwp: &HwpD
     }
 }
 
-fn resolve_bin_data(hwp: &HwpDocument, bin_data_id: u16) -> Option<Vec<u8>> {
+fn resolve_bin_data<'a>(hwp: &'a HwpDocument, bin_data_id: u16) -> Option<&'a [u8]> {
     let idx = bin_data_id.checked_sub(1)? as usize;
     let _def = hwp.doc_info.bin_data_defs.get(idx)?;
     if let Some(entry) = hwp.bin_data.get(idx) {
         if !entry.data.is_empty() {
-            return Some(entry.data.clone());
+            return Some(&entry.data);
         }
     }
     let id_str = format!("{}", bin_data_id);
     for entry in &hwp.bin_data {
         if entry.name.contains(&id_str) && !entry.data.is_empty() {
-            return Some(entry.data.clone());
+            return Some(&entry.data);
         }
     }
     None

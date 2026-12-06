@@ -23,6 +23,17 @@ fn main() {
     println!("  Compressed: {}", h.compressed);
     println!("  Encrypted: {}", h.encrypted);
 
+    // Metadata
+    if !doc.meta.is_empty() {
+        println!("\n=== Metadata ===");
+        if !doc.meta.title.is_empty() { println!("  Title: {}", doc.meta.title); }
+        if !doc.meta.subject.is_empty() { println!("  Subject: {}", doc.meta.subject); }
+        if !doc.meta.author.is_empty() { println!("  Author: {}", doc.meta.author); }
+        if !doc.meta.date.is_empty() { println!("  Date: {}", doc.meta.date); }
+        if !doc.meta.keywords.is_empty() { println!("  Keywords: {}", doc.meta.keywords); }
+        if !doc.meta.description.is_empty() { println!("  Description: {}", doc.meta.description); }
+    }
+
     // DocInfo
     let di = &doc.doc_info;
     println!("\n=== DocInfo ===");

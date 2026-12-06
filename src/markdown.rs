@@ -509,6 +509,7 @@ mod tests {
                 footer: vec![],
             }],
             bin_data: vec![],
+            meta: crate::model::DocumentMeta::default(),
         }
     }
 
