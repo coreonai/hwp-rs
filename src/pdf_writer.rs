@@ -60,6 +60,10 @@ struct PdfState {
     y: f32, // current y position (mm from bottom)
     geom: PageGeom,
     page_number: u32,
+    /// Footnotes collected on current page, rendered before page break.
+    footnotes: Vec<(u16, String)>,
+    /// Endnotes collected across all pages, rendered at the end.
+    endnotes: Vec<(u16, String)>,
 }
 
 impl PdfState {
@@ -74,9 +78,46 @@ impl PdfState {
     }
 
     fn check_page(&mut self, needed: f32) {
-        if self.y - needed < self.geom.margin_bottom {
+        // Reserve space for footnotes
+        let fn_space = if self.footnotes.is_empty() {
+            0.0
+        } else {
+            self.footnotes.len() as f32 * 4.0 + 3.0
+        };
+        if self.y - needed < self.geom.margin_bottom + fn_space + 8.0 {
+            self.flush_footnotes();
             self.render_page_number();
             self.new_page();
+        }
+    }
+
+    fn flush_footnotes(&mut self) {
+        if self.footnotes.is_empty() {
+            return;
+        }
+        // Draw separator line
+        let sep_y = self.y - 2.0;
+        let left = self.geom.margin_left;
+        self.layer.add_line(Line {
+            points: vec![
+                (Point::new(Mm(left), Mm(sep_y)), false),
+                (Point::new(Mm(left + 40.0), Mm(sep_y)), false),
+            ],
+            is_closed: false,
+        });
+        self.y = sep_y - 2.0;
+
+        let notes = std::mem::take(&mut self.footnotes);
+        for (num, text) in &notes {
+            let line = format!("{}. {}", num, text);
+            self.layer.use_text(
+                &line,
+                7.0,
+                Mm(left),
+                Mm(self.y),
+                &self.font,
+            );
+            self.y -= 3.5;
         }
     }
 
@@ -185,11 +226,27 @@ pub fn write_pdf(
         y: geom.height - geom.margin_top,
         geom,
         page_number: 1,
+        footnotes: Vec::new(),
+        endnotes: Vec::new(),
     };
 
     for section in &hwp.sections {
         for para in &section.paragraphs {
             render_paragraph(&mut state, para, hwp);
+        }
+    }
+
+    // Flush remaining footnotes and render endnotes
+    state.flush_footnotes();
+
+    if !state.endnotes.is_empty() {
+        state.render_page_number();
+        state.new_page();
+        state.write_text("Endnotes", 12.0, true);
+        state.write_break(0.5);
+        let endnotes = std::mem::take(&mut state.endnotes);
+        for (num, text) in &endnotes {
+            state.write_text(&format!("{}. {}", num, text), 8.0, false);
         }
     }
 
@@ -216,7 +273,31 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
                 state.write_text(&format!("[Equation: {}]", eq.script), 9.0, false);
                 return;
             }
+            Control::FootnoteEndnote(fn_en) => {
+                // Inline superscript number
+                let num_str = format!("[{}]", fn_en.number);
+                state.layer.use_text(
+                    &num_str,
+                    7.0,
+                    Mm(state.geom.margin_left),
+                    Mm(state.y),
+                    &state.font,
+                );
+                // Collect footnote text
+                let text: String = fn_en
+                    .paragraphs
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if fn_en.is_endnote {
+                    state.endnotes.push((fn_en.number, text));
+                } else {
+                    state.footnotes.push((fn_en.number, text));
+                }
+            }
             Control::PageBreak => {
+                state.flush_footnotes();
                 state.render_page_number();
                 state.new_page();
                 return;
