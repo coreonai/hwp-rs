@@ -14,8 +14,42 @@ pub fn write_docx(
     let mut docx = Docx::new();
 
     for section in &hwp.sections {
+        // Render header text if present
+        if !section.header.is_empty() {
+            let hdr_text: String = section
+                .header
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !hdr_text.trim().is_empty() {
+                let p = Paragraph::new()
+                    .add_run(Run::new().add_text(&hdr_text).size(16).italic().color("888888"))
+                    .align(AlignmentType::Center);
+                docx = docx.add_paragraph(p);
+                docx = docx.add_paragraph(Paragraph::new());
+            }
+        }
+
         for para in &section.paragraphs {
-            docx = render_paragraph(docx, para, &hwp.doc_info);
+            docx = render_paragraph(docx, para, hwp);
+        }
+
+        // Render footer text if present
+        if !section.footer.is_empty() {
+            let ftr_text: String = section
+                .footer
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !ftr_text.trim().is_empty() {
+                docx = docx.add_paragraph(Paragraph::new());
+                let p = Paragraph::new()
+                    .add_run(Run::new().add_text(&ftr_text).size(16).italic().color("888888"))
+                    .align(AlignmentType::Center);
+                docx = docx.add_paragraph(p);
+            }
         }
     }
 
@@ -29,13 +63,17 @@ pub fn write_docx(
 fn render_paragraph(
     docx: Docx,
     para: &HwpParagraph,
-    doc_info: &crate::model::DocInfo,
+    hwp: &HwpDocument,
 ) -> Docx {
+    let doc_info = &hwp.doc_info;
     // Handle controls
     for ctrl in &para.controls {
         match ctrl {
             Control::Table(table) => {
                 return render_table(docx, table);
+            }
+            Control::Picture(shape) | Control::ShapeObject(shape) => {
+                return render_shape(docx, shape, hwp);
             }
             Control::Equation(eq) => {
                 let p = Paragraph::new().add_run(
@@ -119,39 +157,144 @@ fn render_paragraph(
     docx.add_paragraph(p)
 }
 
+fn render_shape(docx: Docx, shape: &crate::model::shape::ShapeObject, hwp: &HwpDocument) -> Docx {
+    use crate::model::shape::ShapeObject;
+    match shape {
+        ShapeObject::Picture {
+            bin_data_id, ..
+        } => {
+            // Resolve image bytes and embed into DOCX
+            if let Some(bytes) = resolve_bin_data(hwp, *bin_data_id) {
+                // docx-rs Pic::new may panic on unsupported formats; guard with catch
+                let pic_result = std::panic::catch_unwind(|| Pic::new(&bytes));
+                if let Ok(pic) = pic_result {
+                    let p = Paragraph::new().add_run(Run::new().add_image(pic));
+                    return docx.add_paragraph(p);
+                }
+            }
+            // Fallback
+            let p = Paragraph::new().add_run(
+                Run::new().add_text("[Image]").italic().color("888888"),
+            );
+            docx.add_paragraph(p)
+        }
+        ShapeObject::Line { .. } => {
+            let p = Paragraph::new().add_run(
+                Run::new().add_text("[Line]").italic().color("888888"),
+            );
+            docx.add_paragraph(p)
+        }
+        ShapeObject::Rectangle { width, height, .. } => {
+            let w_mm = *width as f32 * 25.4 / 7200.0;
+            let h_mm = *height as f32 * 25.4 / 7200.0;
+            let p = Paragraph::new().add_run(
+                Run::new()
+                    .add_text(format!("[Rectangle {:.0}x{:.0}mm]", w_mm, h_mm))
+                    .italic()
+                    .color("888888"),
+            );
+            docx.add_paragraph(p)
+        }
+        ShapeObject::Ellipse { width, height, .. } => {
+            let w_mm = *width as f32 * 25.4 / 7200.0;
+            let h_mm = *height as f32 * 25.4 / 7200.0;
+            let p = Paragraph::new().add_run(
+                Run::new()
+                    .add_text(format!("[Ellipse {:.0}x{:.0}mm]", w_mm, h_mm))
+                    .italic()
+                    .color("888888"),
+            );
+            docx.add_paragraph(p)
+        }
+        ShapeObject::Container { children } => {
+            let mut d = docx;
+            for child in children {
+                d = render_shape(d, child, hwp);
+            }
+            d
+        }
+        _ => {
+            let p = Paragraph::new().add_run(
+                Run::new().add_text("[Shape]").italic().color("888888"),
+            );
+            docx.add_paragraph(p)
+        }
+    }
+}
+
+fn resolve_bin_data(hwp: &HwpDocument, bin_data_id: u16) -> Option<Vec<u8>> {
+    let idx = bin_data_id.checked_sub(1)? as usize;
+    let _def = hwp.doc_info.bin_data_defs.get(idx)?;
+    if let Some(entry) = hwp.bin_data.get(idx) {
+        if !entry.data.is_empty() {
+            return Some(entry.data.clone());
+        }
+    }
+    let id_str = format!("{}", bin_data_id);
+    for entry in &hwp.bin_data {
+        if entry.name.contains(&id_str) && !entry.data.is_empty() {
+            return Some(entry.data.clone());
+        }
+    }
+    None
+}
+
 fn render_table(mut docx: Docx, table: &crate::model::table::Table) -> Docx {
     if table.cells.is_empty() || table.cols == 0 {
         return docx;
     }
 
-    // Build grid
     let rows = table.rows as usize;
     let cols = table.cols as usize;
-    let mut grid: Vec<Vec<String>> = vec![vec![String::new(); cols]; rows];
 
+    // Build a cell lookup: (row, col) → cell data
+    use std::collections::HashMap;
+    let mut cell_map: HashMap<(usize, usize), &crate::model::table::Cell> = HashMap::new();
+    let mut merged: Vec<Vec<bool>> = vec![vec![false; cols]; rows];
     for cell in &table.cells {
         let r = cell.row_addr as usize;
         let c = cell.col_addr as usize;
-        if r < grid.len() && c < grid[0].len() {
-            grid[r][c] = cell
-                .paragraphs
-                .iter()
-                .map(|p| p.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
+        cell_map.insert((r, c), cell);
+        let rs = cell.row_span.max(1) as usize;
+        let cs = cell.col_span.max(1) as usize;
+        for dr in 0..rs {
+            for dc in 0..cs {
+                if (dr > 0 || dc > 0) && r + dr < rows && c + dc < cols {
+                    merged[r + dr][c + dc] = true;
+                }
+            }
         }
     }
 
     let mut docx_rows = Vec::new();
-    for row in &grid {
-        let cells: Vec<TableCell> = row
-            .iter()
-            .map(|text| {
-                TableCell::new().add_paragraph(
-                    Paragraph::new().add_run(Run::new().add_text(text.as_str()).size(18)),
-                )
-            })
-            .collect();
+    for ri in 0..rows {
+        let mut cells: Vec<TableCell> = Vec::new();
+        for ci in 0..cols {
+            if merged[ri][ci] {
+                continue; // Skip cells covered by a span
+            }
+            let text = if let Some(cell) = cell_map.get(&(ri, ci)) {
+                cell.paragraphs
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            } else {
+                String::new()
+            };
+            let mut tc = TableCell::new().add_paragraph(
+                Paragraph::new().add_run(Run::new().add_text(text.as_str()).size(18)),
+            );
+            if let Some(cell) = cell_map.get(&(ri, ci)) {
+                if cell.col_span > 1 {
+                    tc = tc.grid_span(cell.col_span as usize);
+                }
+                if cell.row_span > 1 {
+                    tc = tc.vertical_merge(docx_rs::VMergeType::Restart);
+                }
+            }
+            cells.push(tc);
+        }
         docx_rows.push(TableRow::new(cells));
     }
 

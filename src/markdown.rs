@@ -505,6 +505,8 @@ mod tests {
                     controls: vec![],
                     char_count: 11,
                 }],
+                header: vec![],
+                footer: vec![],
             }],
             bin_data: vec![],
         }

@@ -61,6 +61,12 @@ pub struct DocInfo {
 pub struct Section {
     pub sec_def: SecDef,
     pub paragraphs: Vec<Paragraph>,
+    /// Header paragraphs (rendered at top of each page).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub header: Vec<Paragraph>,
+    /// Footer paragraphs (rendered at bottom of each page).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub footer: Vec<Paragraph>,
 }
 
 /// Section definition (page layout).

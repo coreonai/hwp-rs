@@ -78,6 +78,10 @@ path = "src/bin/hwp2text.rs"
 name = "hwp_info"
 path = "src/bin/hwp_info.rs"
 
+[[bin]]
+name = "hwp_grep"
+path = "src/bin/hwp_grep.rs"
+
 [dev-dependencies]
 pretty_assertions = "1"
 serde_json = "1"

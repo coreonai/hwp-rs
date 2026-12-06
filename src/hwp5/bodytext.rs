@@ -85,6 +85,8 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
     let mut current_pos_map: Option<Vec<u32>> = None;
     // Footnote/endnote parsing state
     let mut footnote_state: Option<FootnoteBuildState> = None;
+    // Header/footer parsing state
+    let mut hf_state: Option<HeaderFooterBuildState> = None;
 
     let mut i = 0;
     while i < records.len() {
@@ -118,6 +120,22 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                     }
                 }
 
+                // If we were inside a header/footer and this paragraph is at the
+                // body level (level <= ctrl level), the header/footer content is done.
+                if let Some(ref hs) = hf_state {
+                    if record.header.level <= hs.ctrl_level {
+                        let mut hs = hf_state.take().unwrap();
+                        if let Some(para) = current_para.take() {
+                            hs.paragraphs.push(para);
+                        }
+                        if hs.is_footer {
+                            section.footer = hs.paragraphs;
+                        } else {
+                            section.header = hs.paragraphs;
+                        }
+                    }
+                }
+
                 // If we were inside a footnote and this paragraph is at the
                 // body level (level <= ctrl level), the footnote content is done.
                 if let Some(ref fs) = footnote_state {
@@ -143,7 +161,10 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
 
                 // Flush previous paragraph
                 if let Some(para) = current_para.take() {
-                    if footnote_state.is_some() {
+                    if hf_state.is_some() {
+                        // Inside header/footer — collect paragraphs
+                        hf_state.as_mut().unwrap().paragraphs.push(para);
+                    } else if footnote_state.is_some() {
                         // Inside footnote — collect into footnote paragraphs
                         footnote_state.as_mut().unwrap().paragraphs.push(para);
                     } else if in_table_caption {
@@ -254,10 +275,16 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                                 parent_para: current_para.take(),
                                 ctrl_level: record.header.level,
                             });
-                        } else if ctrl_id == u32::from_le_bytes(*b"daeh") {
-                            // Header — structural, skip for now
-                        } else if ctrl_id == u32::from_le_bytes(*b"toof") {
-                            // Footer — structural, skip for now
+                        } else if ctrl_id == u32::from_le_bytes(*b"daeh")
+                            || ctrl_id == u32::from_le_bytes(*b"toof")
+                        {
+                            // Header (daeh) or Footer (toof)
+                            let is_footer = ctrl_id == u32::from_le_bytes(*b"toof");
+                            hf_state = Some(HeaderFooterBuildState {
+                                is_footer,
+                                paragraphs: Vec::new(),
+                                ctrl_level: record.header.level,
+                            });
                         } else if ctrl_id == u32::from_le_bytes(*b" np%") {
                             // Page number field (%pn )
                             para.controls.push(Control::Field(
@@ -369,6 +396,18 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
     // Flush any remaining non-picture shape at end of section
     flush_non_picture_gso(&mut gso_state, &mut current_para);
 
+    // Finalize any open header/footer
+    if let Some(mut hs) = hf_state.take() {
+        if let Some(para) = current_para.take() {
+            hs.paragraphs.push(para);
+        }
+        if hs.is_footer {
+            section.footer = hs.paragraphs;
+        } else {
+            section.header = hs.paragraphs;
+        }
+    }
+
     // Finalize any open footnote
     if let Some(mut fs) = footnote_state.take() {
         if let Some(para) = current_para.take() {
@@ -421,6 +460,14 @@ struct FootnoteBuildState {
     /// The paragraph that contained the footnote anchor.
     parent_para: Option<Paragraph>,
     /// Level of the CTRL_HEADER record that started this footnote.
+    ctrl_level: u16,
+}
+
+/// State for building a header or footer from HWP5 records.
+struct HeaderFooterBuildState {
+    is_footer: bool,
+    paragraphs: Vec<Paragraph>,
+    /// Level of the CTRL_HEADER record that started this header/footer.
     ctrl_level: u16,
 }
 

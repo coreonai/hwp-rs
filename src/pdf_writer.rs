@@ -64,6 +64,10 @@ struct PdfState {
     footnotes: Vec<(u16, String)>,
     /// Endnotes collected across all pages, rendered at the end.
     endnotes: Vec<(u16, String)>,
+    /// Header text for current section.
+    header_text: String,
+    /// Footer text for current section.
+    footer_text: String,
 }
 
 impl PdfState {
@@ -75,6 +79,34 @@ impl PdfState {
         self.page_idx = page_idx;
         self.layer = self.doc.get_page(page_idx).get_layer(layer_idx);
         self.y = self.geom.height - self.geom.margin_top;
+        self.render_header_footer();
+    }
+
+    fn render_header_footer(&self) {
+        let hdr_y = self.geom.height - self.geom.margin_top / 2.0;
+        if !self.header_text.is_empty() {
+            let cx = self.geom.width / 2.0;
+            let approx_w = self.header_text.len() as f32 * 1.8;
+            self.layer.use_text(
+                &self.header_text,
+                8.0,
+                Mm(cx - approx_w / 2.0),
+                Mm(hdr_y),
+                &self.font,
+            );
+        }
+        if !self.footer_text.is_empty() {
+            let cx = self.geom.width / 2.0;
+            let approx_w = self.footer_text.len() as f32 * 1.8;
+            let ftr_y = self.geom.margin_bottom / 2.0 + 4.0;
+            self.layer.use_text(
+                &self.footer_text,
+                8.0,
+                Mm(cx - approx_w / 2.0),
+                Mm(ftr_y),
+                &self.font,
+            );
+        }
     }
 
     fn check_page(&mut self, needed: f32) {
@@ -228,9 +260,27 @@ pub fn write_pdf(
         page_number: 1,
         footnotes: Vec::new(),
         endnotes: Vec::new(),
+        header_text: String::new(),
+        footer_text: String::new(),
     };
 
     for section in &hwp.sections {
+        // Set header/footer text for this section
+        state.header_text = section
+            .header
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        state.footer_text = section
+            .footer
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        // Render header/footer on the first page
+        state.render_header_footer();
+
         for para in &section.paragraphs {
             render_paragraph(&mut state, para, hwp);
         }
@@ -547,75 +597,125 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
         return;
     }
 
-    let mut grid: Vec<Vec<String>> =
-        vec![vec![String::new(); table.cols as usize]; table.rows as usize];
+    let rows = table.rows as usize;
+    let cols = table.cols as usize;
+    let col_w = state.geom.content_width() / cols as f32;
+    let row_h = 5.0;
+    let font_size = 8.0;
 
+    // Build a merge map: cells that are covered by a spanning cell
+    let mut merged: Vec<Vec<bool>> = vec![vec![false; cols]; rows];
     for cell in &table.cells {
         let r = cell.row_addr as usize;
         let c = cell.col_addr as usize;
-        if r < grid.len() && c < grid[0].len() {
-            grid[r][c] = cell
-                .paragraphs
-                .iter()
-                .map(|p| p.text.as_str())
-                .collect::<Vec<_>>()
-                .join(" ");
+        let rs = (cell.row_span.max(1)) as usize;
+        let cs = (cell.col_span.max(1)) as usize;
+        for dr in 0..rs {
+            for dc in 0..cs {
+                if (dr > 0 || dc > 0) && r + dr < rows && c + dc < cols {
+                    merged[r + dr][c + dc] = true;
+                }
+            }
         }
     }
 
-    let col_w = state.geom.content_width() / table.cols as f32;
-    let row_h = 5.0;
-
-    let table_h = grid.len() as f32 * row_h + 2.0;
+    let table_h = rows as f32 * row_h + 2.0;
     state.check_page(table_h);
 
     let start_y = state.y;
-    let font_size = 8.0;
     let left = state.geom.margin_left;
     let right = state.geom.width - state.geom.margin_right;
 
-    for (ri, row) in grid.iter().enumerate() {
-        let cell_y = start_y - (ri as f32 * row_h);
-
-        // Row top border
-        state.layer.add_line(Line {
-            points: vec![
-                (Point::new(Mm(left), Mm(cell_y)), false),
-                (Point::new(Mm(right), Mm(cell_y)), false),
-            ],
-            is_closed: false,
-        });
-
-        for (ci, cell_text) in row.iter().enumerate() {
-            let cell_x = left + ci as f32 * col_w;
-
-            if !cell_text.is_empty() {
-                let truncated: String = cell_text.chars().take(30).collect();
-                state.layer.use_text(
-                    &truncated,
-                    font_size,
-                    Mm(cell_x + 1.0),
-                    Mm(cell_y - row_h + 1.5),
-                    &state.font,
-                );
-            }
-
-            // Vertical border
-            state.layer.add_line(Line {
-                points: vec![
-                    (Point::new(Mm(cell_x), Mm(start_y)), false),
-                    (
-                        Point::new(Mm(cell_x), Mm(start_y - grid.len() as f32 * row_h)),
-                        false,
-                    ),
-                ],
-                is_closed: false,
-            });
+    // Render cell text
+    for cell in &table.cells {
+        let r = cell.row_addr as usize;
+        let c = cell.col_addr as usize;
+        if r >= rows || c >= cols {
+            continue;
+        }
+        let text: String = cell
+            .paragraphs
+            .iter()
+            .map(|p| p.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !text.is_empty() {
+            let cell_x = left + c as f32 * col_w;
+            let cell_y = start_y - (r as f32 * row_h);
+            let truncated: String = text.chars().take(40).collect();
+            state.layer.use_text(
+                &truncated,
+                font_size,
+                Mm(cell_x + 1.0),
+                Mm(cell_y - row_h + 1.5),
+                &state.font,
+            );
         }
     }
 
-    // Bottom and right borders
-    let bottom_y = start_y - grid.len() as f32 * row_h;
+    // Draw grid lines, skipping internal borders for merged cells
+    // Horizontal lines
+    for ri in 0..=rows {
+        let line_y = start_y - ri as f32 * row_h;
+        // Draw segments, skipping where vertically merged
+        let mut seg_start = 0usize;
+        while seg_start < cols {
+            // Skip merged interior (no top border if cell above spans into this row)
+            if ri > 0 && ri < rows && merged[ri][seg_start] {
+                seg_start += 1;
+                continue;
+            }
+            let mut seg_end = seg_start + 1;
+            while seg_end < cols {
+                if ri > 0 && ri < rows && merged[ri][seg_end] {
+                    break;
+                }
+                seg_end += 1;
+            }
+            let x0 = left + seg_start as f32 * col_w;
+            let x1 = left + seg_end as f32 * col_w;
+            state.layer.add_line(Line {
+                points: vec![
+                    (Point::new(Mm(x0), Mm(line_y)), false),
+                    (Point::new(Mm(x1), Mm(line_y)), false),
+                ],
+                is_closed: false,
+            });
+            seg_start = seg_end;
+        }
+    }
+
+    // Vertical lines
+    for ci in 0..=cols {
+        let line_x = left + ci as f32 * col_w;
+        let mut seg_start = 0usize;
+        while seg_start < rows {
+            if ci > 0 && ci < cols && merged[seg_start][ci] {
+                seg_start += 1;
+                continue;
+            }
+            let mut seg_end = seg_start + 1;
+            while seg_end < rows {
+                if ci > 0 && ci < cols && merged[seg_end][ci] {
+                    break;
+                }
+                seg_end += 1;
+            }
+            let y0 = start_y - seg_start as f32 * row_h;
+            let y1 = start_y - seg_end as f32 * row_h;
+            state.layer.add_line(Line {
+                points: vec![
+                    (Point::new(Mm(line_x), Mm(y0)), false),
+                    (Point::new(Mm(line_x), Mm(y1)), false),
+                ],
+                is_closed: false,
+            });
+            seg_start = seg_end;
+        }
+    }
+
+    // Outer border (always draw)
+    let bottom_y = start_y - rows as f32 * row_h;
     state.layer.add_line(Line {
         points: vec![
             (Point::new(Mm(left), Mm(bottom_y)), false),
