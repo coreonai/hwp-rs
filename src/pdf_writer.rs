@@ -9,6 +9,16 @@ use std::io::BufWriter;
 use std::path::Path;
 
 const LINE_HEIGHT_FACTOR: f32 = 1.6;
+
+/// Text styling attributes for PDF rendering.
+#[derive(Default)]
+struct TextStyle {
+    bold: bool,
+    underline: bool,
+    underline_color: u32,
+    strikeout: bool,
+    color: u32,
+}
 /// HWP unit = 1/7200 inch.  1 inch = 25.4 mm → 1 HWP unit = 25.4/7200 mm.
 const HWP_TO_MM: f32 = 25.4 / 7200.0;
 
@@ -221,11 +231,23 @@ impl PdfState {
     }
 
     fn write_text(&mut self, text: &str, font_size: f32, bold: bool) {
+        self.write_styled_text(text, font_size, &TextStyle { bold, ..Default::default() });
+    }
+
+    fn write_styled_text(&mut self, text: &str, font_size: f32, style: &TextStyle) {
         let line_h = font_size * LINE_HEIGHT_FACTOR / 2.8;
         let max_width = self.column_width();
         let chars_per_line = (max_width / (font_size * 0.35)).max(10.0) as usize;
 
         let lines = wrap_text(text, chars_per_line);
+
+        // Set text color
+        if style.color != 0x000000 {
+            let r = ((style.color >> 16) & 0xFF) as f32 / 255.0;
+            let g = ((style.color >> 8) & 0xFF) as f32 / 255.0;
+            let b = (style.color & 0xFF) as f32 / 255.0;
+            self.layer.set_fill_color(Color::Rgb(Rgb::new(r, g, b, None)));
+        }
 
         for line in &lines {
             self.check_page(line_h);
@@ -233,7 +255,7 @@ impl PdfState {
             self.layer
                 .use_text(line.as_str(), font_size, Mm(x), Mm(self.y), &self.font);
             // Simulate bold by drawing text again with slight offset
-            if bold {
+            if style.bold {
                 self.layer.use_text(
                     line.as_str(),
                     font_size,
@@ -242,7 +264,55 @@ impl PdfState {
                     &self.font,
                 );
             }
+            // Underline: draw line below text
+            if style.underline {
+                let text_w = line.chars().count() as f32 * font_size * 0.35;
+                let ul_y = self.y - line_h * 0.15;
+                let ul_color = if style.underline_color != 0 {
+                    let r = ((style.underline_color >> 16) & 0xFF) as f32 / 255.0;
+                    let g = ((style.underline_color >> 8) & 0xFF) as f32 / 255.0;
+                    let b = (style.underline_color & 0xFF) as f32 / 255.0;
+                    Color::Rgb(Rgb::new(r, g, b, None))
+                } else if style.color != 0x000000 {
+                    let r = ((style.color >> 16) & 0xFF) as f32 / 255.0;
+                    let g = ((style.color >> 8) & 0xFF) as f32 / 255.0;
+                    let b = (style.color & 0xFF) as f32 / 255.0;
+                    Color::Rgb(Rgb::new(r, g, b, None))
+                } else {
+                    Color::Rgb(Rgb::new(0.0, 0.0, 0.0, None))
+                };
+                self.layer.set_outline_color(ul_color);
+                self.layer.set_outline_thickness(0.2);
+                self.layer.add_line(Line {
+                    points: vec![
+                        (Point::new(Mm(x), Mm(ul_y)), false),
+                        (Point::new(Mm(x + text_w), Mm(ul_y)), false),
+                    ],
+                    is_closed: false,
+                });
+                self.layer.set_outline_color(Color::Rgb(Rgb::new(0.0, 0.0, 0.0, None)));
+                self.layer.set_outline_thickness(0.1);
+            }
+            // Strikethrough: draw line through middle of text
+            if style.strikeout {
+                let text_w = line.chars().count() as f32 * font_size * 0.35;
+                let st_y = self.y + line_h * 0.25;
+                self.layer.set_outline_thickness(0.2);
+                self.layer.add_line(Line {
+                    points: vec![
+                        (Point::new(Mm(x), Mm(st_y)), false),
+                        (Point::new(Mm(x + text_w), Mm(st_y)), false),
+                    ],
+                    is_closed: false,
+                });
+                self.layer.set_outline_thickness(0.1);
+            }
             self.y -= line_h;
+        }
+
+        // Reset fill color to black
+        if style.color != 0x000000 {
+            self.layer.set_fill_color(Color::Rgb(Rgb::new(0.0, 0.0, 0.0, None)));
         }
     }
 
@@ -482,14 +552,18 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
     }
 
     let mut font_size = 10.0f32;
-    let mut bold = false;
+    let mut style = TextStyle::default();
     if let Some(cr) = para.char_runs.first() {
         if let Some(cs) = hwp.doc_info.char_shapes.get(cr.char_shape_id as usize) {
             let sz = cs.height as f32 / 100.0;
             if sz >= 6.0 && sz <= 72.0 {
                 font_size = sz;
             }
-            bold = cs.bold;
+            style.bold = cs.bold;
+            style.color = cs.text_color;
+            style.underline = cs.underline != crate::model::charshape::UnderlineType::None;
+            style.underline_color = cs.underline_color;
+            style.strikeout = cs.strikeout != crate::model::charshape::StrikeoutType::None;
         }
     }
 
@@ -501,14 +575,14 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
                 crate::toc::is_heading_style(&s.name) || crate::toc::is_heading_style(&s.english_name)
             });
             // Or large bold text
-            by_style || (bold && font_size >= 14.0) || font_size >= 20.0
+            by_style || (style.bold && font_size >= 14.0) || font_size >= 20.0
         };
         if is_heading {
             state.bookmarks.push((text.trim().to_string(), state.page_idx));
         }
     }
 
-    state.write_text(text, font_size, bold);
+    state.write_styled_text(text, font_size, &style);
 }
 
 fn render_shape(state: &mut PdfState, shape: &crate::model::shape::ShapeObject) {

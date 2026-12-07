@@ -10,11 +10,12 @@ homepage = "https://github.com/coreonai/hwp-rs"
 keywords = ["hwp", "hwpx", "hancom", "parser", "korean"]
 categories = ["parser-implementations", "text-processing"]
 readme = "README.md"
+exclude = ["python/", "examples/", ".github/", "target/"]
 
 [lib]
-# cdylib needed for WASM; rlib is the standard Rust library
-crate-type = ["cdylib", "rlib"]
-# Note: when publishing to crates.io, remove "cdylib" if not building WASM
+# rlib for standard Rust usage; cdylib only needed for WASM builds.
+# Publishing to crates.io with rlib only avoids build issues for consumers.
+crate-type = ["rlib"]
 
 [features]
 default = ["editor", "pdf"]
