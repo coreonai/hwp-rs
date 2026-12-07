@@ -641,6 +641,11 @@ fn rebuild_cell(ec: &EditorTableCell) -> Cell {
         height: ec.height,
         padding,
         border_fill_id: 0,
+        border_left: None,
+        border_right: None,
+        border_top: None,
+        border_bottom: None,
+        fill_color: None,
         paragraphs: ec.paragraphs.iter().map(rebuild_paragraph).collect(),
     }
 }

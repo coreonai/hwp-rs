@@ -85,6 +85,10 @@ path = "src/bin/hwp_info.rs"
 name = "hwp_grep"
 path = "src/bin/hwp_grep.rs"
 
+[[bin]]
+name = "hwp_diff"
+path = "src/bin/hwp_diff.rs"
+
 [dev-dependencies]
 pretty_assertions = "1"
 serde_json = "1"

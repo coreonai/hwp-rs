@@ -82,6 +82,11 @@ fn detect_heading_level(para: &Paragraph, doc: &HwpDocument) -> Option<u8> {
     None
 }
 
+/// Check if a style name indicates a heading (any level).
+pub fn is_heading_style(name: &str) -> bool {
+    match_heading_style(name).is_some()
+}
+
 /// Match Korean/English heading style names → level.
 fn match_heading_style(name: &str) -> Option<u8> {
     let name = name.trim();

@@ -76,6 +76,8 @@ struct PdfState {
     num_columns: u16,
     column_spacing: f32, // mm
     current_column: u16, // 0-based
+    /// Bookmarks: (name, page_index) collected during rendering.
+    bookmarks: Vec<(String, PdfPageIndex)>,
 }
 
 impl PdfState {
@@ -317,6 +319,7 @@ pub fn write_pdf(
         num_columns: 1,
         column_spacing: 0.0,
         current_column: 0,
+        bookmarks: Vec::new(),
     };
 
     // Estimate total pages (rough: 1 page per 40 paragraphs)
@@ -373,6 +376,17 @@ pub fn write_pdf(
     // Update total_pages with actual count and render page number on last page
     state.total_pages = state.page_number;
     state.render_page_number();
+
+    // Add PDF bookmarks from TOC headings
+    let toc = crate::toc::generate_toc(hwp);
+    if !toc.is_empty() {
+        // Map (section, paragraph) → page_index from bookmarks collected during rendering
+        for bm in &state.bookmarks {
+            state.doc.add_bookmark(&bm.0, bm.1);
+        }
+        // Also add top-level TOC-based bookmarks if not already tracked
+        // (bookmarks are tracked in render_paragraph below)
+    }
 
     let file = File::create(output.as_ref())?;
     state.doc.save(&mut BufWriter::new(file))?;
@@ -475,6 +489,21 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
                 font_size = sz;
             }
             bold = cs.bold;
+        }
+    }
+
+    // Track headings for PDF bookmarks
+    if !text.trim().is_empty() {
+        let is_heading = {
+            // Check style name
+            let by_style = hwp.doc_info.styles.get(para.style_id as usize).map_or(false, |s| {
+                crate::toc::is_heading_style(&s.name) || crate::toc::is_heading_style(&s.english_name)
+            });
+            // Or large bold text
+            by_style || (bold && font_size >= 14.0) || font_size >= 20.0
+        };
+        if is_heading {
+            state.bookmarks.push((text.trim().to_string(), state.page_idx));
         }
     }
 

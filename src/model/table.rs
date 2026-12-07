@@ -17,6 +17,23 @@ pub struct Table {
     pub caption: Vec<Paragraph>,
 }
 
+/// Cell border style.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CellBorder {
+    /// Border type (0=none, 1=solid, 2=dash, 3=dot, etc.)
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub border_type: u8,
+    /// Border width (0=0.1mm, 1=0.12mm, 2=0.15mm, 3=0.2mm, 4=0.25mm, 5=0.3mm, 6=0.4mm, 7=0.5mm)
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub width: u8,
+    /// Border color (RRGGBB).
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub color: u32,
+}
+
+fn is_zero_u8(v: &u8) -> bool { *v == 0 }
+fn is_zero_u32(v: &u32) -> bool { *v == 0 }
+
 /// A single cell in a table.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Cell {
@@ -36,6 +53,18 @@ pub struct Cell {
     pub padding: [u16; 4],
     /// Border fill ID.
     pub border_fill_id: u16,
+    /// Individual cell borders (left, right, top, bottom).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_left: Option<CellBorder>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_right: Option<CellBorder>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_top: Option<CellBorder>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_bottom: Option<CellBorder>,
+    /// Background fill color (AARRGGBB, None = transparent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_color: Option<u32>,
     /// Paragraphs within the cell.
     pub paragraphs: Vec<Paragraph>,
 }

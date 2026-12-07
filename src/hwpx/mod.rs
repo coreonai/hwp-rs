@@ -734,6 +734,19 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                             cell.padding[3] = attr_parse::<u16>(e, b"bottom").unwrap_or(0);
                         }
                     }
+                    // Cell border fill: <hp:cellBorderFill borderFillIDRef="N">
+                    b"cellBorderFill" => {
+                        if let Some(ref mut cell) = current_cell {
+                            if let Some(v) = attr_parse::<u16>(e, b"borderFillIDRef") {
+                                cell.border_fill_id = v;
+                            }
+                        }
+                    }
+                    // Individual borders: <hp:left ... />, <hp:right ... />, etc.
+                    // These may appear inside <hp:tcBorderFill> or directly
+                    b"tcBorderFill" => {
+                        // Container element — borders are children
+                    }
 
                     // Footnote / endnote
                     b"footNote" | b"endNote" => {
@@ -771,6 +784,76 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                                     ));
                                 }
                             }
+                        }
+                    }
+
+                    // Picture: <hp:pic> with binDataIDRef
+                    b"pic" => {
+                        if let Some(ref mut para) = current_para {
+                            let bin_id = attr_parse::<u16>(e, b"binDataIDRef").unwrap_or(0);
+                            let width = attr_parse::<u32>(e, b"width").unwrap_or(0);
+                            let height = attr_parse::<u32>(e, b"height").unwrap_or(0);
+                            if bin_id > 0 {
+                                para.controls.push(Control::Picture(
+                                    crate::model::shape::ShapeObject::Picture {
+                                        bin_data_id: bin_id,
+                                        x: 0, y: 0,
+                                        width, height,
+                                        orig_width: width, orig_height: height,
+                                        crop: [0; 4],
+                                    },
+                                ));
+                            }
+                        }
+                    }
+                    // Rectangle: <hp:rect>
+                    b"rect" => {
+                        if let Some(ref mut para) = current_para {
+                            let width = attr_parse::<u32>(e, b"width").unwrap_or(0);
+                            let height = attr_parse::<u32>(e, b"height").unwrap_or(0);
+                            para.controls.push(Control::ShapeObject(
+                                crate::model::shape::ShapeObject::Rectangle {
+                                    width, height, x: 0, y: 0, round_rate: 0,
+                                },
+                            ));
+                        }
+                    }
+                    // Line: <hp:line>
+                    b"line" => {
+                        if let Some(ref mut para) = current_para {
+                            let x0 = attr_parse::<i32>(e, b"x0").unwrap_or(0);
+                            let y0 = attr_parse::<i32>(e, b"y0").unwrap_or(0);
+                            let x1 = attr_parse::<i32>(e, b"x1").unwrap_or(0);
+                            let y1 = attr_parse::<i32>(e, b"y1").unwrap_or(0);
+                            para.controls.push(Control::ShapeObject(
+                                crate::model::shape::ShapeObject::Line { x0, y0, x1, y1 },
+                            ));
+                        }
+                    }
+                    // Ellipse: <hp:ellipse>
+                    b"ellipse" => {
+                        if let Some(ref mut para) = current_para {
+                            let width = attr_parse::<u32>(e, b"width").unwrap_or(0);
+                            let height = attr_parse::<u32>(e, b"height").unwrap_or(0);
+                            para.controls.push(Control::ShapeObject(
+                                crate::model::shape::ShapeObject::Ellipse {
+                                    width, height, x: 0, y: 0,
+                                },
+                            ));
+                        }
+                    }
+                    // Equation: <hp:eqEdit>
+                    b"eqEdit" => {
+                        if let Some(ref mut para) = current_para {
+                            let script = attr_str(e, b"script").unwrap_or_default();
+                            para.controls.push(Control::Equation(
+                                crate::model::control::Equation {
+                                    script,
+                                    font_name: String::new(),
+                                    font_size: 0,
+                                    color: 0,
+                                },
+                            ));
                         }
                     }
 
