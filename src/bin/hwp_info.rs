@@ -83,6 +83,18 @@ fn main() {
         if equations > 0 { println!("    Equations: {}", equations); }
     }
 
+    // Statistics
+    let stats = hwp_rs::stats::compute_stats(&doc);
+    println!("\n=== Statistics ===");
+    println!("  Characters: {} (with spaces: {})", stats.characters, stats.characters_with_spaces);
+    println!("  Words: {}", stats.words);
+    println!("  Paragraphs: {}", stats.paragraphs);
+    println!("  Tables: {}", stats.tables);
+    println!("  Images: {}", stats.images);
+    println!("  Equations: {}", stats.equations);
+    println!("  Shapes: {}", stats.shapes);
+    println!("  Footnotes: {}", stats.footnotes);
+
     // BinData
     if !doc.bin_data.is_empty() {
         println!("\n=== BinData ({}) ===", doc.bin_data.len());

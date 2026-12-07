@@ -36,7 +36,7 @@ const TAG_EQUATION: u16 = 92;        // HWPTAG_SHAPE_COMPONENT_EQUATION
 pub fn parse_body_text<R: Read + Seek>(
     cfb: &mut cfb::CompoundFile<R>,
     header: &FileHeader,
-    _doc_info: &DocInfo,
+    doc_info: &DocInfo,
 ) -> Result<Vec<Section>> {
     let mut sections = Vec::new();
     let mut section_idx = 0u32;
@@ -57,7 +57,11 @@ pub fn parse_body_text<R: Read + Seek>(
         };
 
         let records = parse_records(&data)?;
-        let section = parse_section_records(&records)?;
+        let mut section = parse_section_records(&records)?;
+
+        // Resolve cell borders from BorderFill definitions
+        resolve_cell_borders(&mut section, &doc_info.border_fills);
+
         sections.push(section);
         section_idx += 1;
     }
@@ -875,6 +879,24 @@ fn parse_cell_record(data: &[u8]) -> Result<Cell> {
         }
     }
     Ok(cell)
+}
+
+/// Walk all paragraphs in a section and resolve cell borders from BorderFill defs.
+fn resolve_cell_borders(section: &mut Section, border_fills: &[crate::model::BorderFill]) {
+    for para in &mut section.paragraphs {
+        for ctrl in &mut para.controls {
+            if let Control::Table(ref mut table) = ctrl {
+                for cell in &mut table.cells {
+                    if cell.border_fill_id > 0 {
+                        // border_fill_id is 1-based
+                        if let Some(bf) = border_fills.get(cell.border_fill_id.wrapping_sub(1) as usize) {
+                            cell.resolve_borders(bf);
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -61,6 +61,8 @@ pub mod hwpx_writer;
 pub mod markdown;
 /// Unified document model shared by both HWP5 and HWPX formats.
 pub mod model;
+/// Document statistics (character/word/element counts).
+pub mod stats;
 /// Table of Contents generation from document headings.
 pub mod toc;
 

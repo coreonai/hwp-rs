@@ -3,6 +3,7 @@
 use crate::model::{Control, HwpDocument, Paragraph};
 use printpdf::image_crate;
 use printpdf::*;
+use printpdf::path::{PaintMode, WindingOrder};
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
@@ -753,15 +754,40 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
 
     let start_y = state.y;
     let left = state.geom.margin_left;
-    let right = state.geom.width - state.geom.margin_right;
 
-    // Render cell text
+    // Render cell backgrounds and text
     for cell in &table.cells {
         let r = cell.row_addr as usize;
         let c = cell.col_addr as usize;
         if r >= rows || c >= cols {
             continue;
         }
+        let cs = cell.col_span.max(1) as usize;
+        let rs = cell.row_span.max(1) as usize;
+        let cell_x = left + c as f32 * col_w;
+        let cell_y = start_y - r as f32 * row_h;
+        let cell_w = cs as f32 * col_w;
+        let cell_h = rs as f32 * row_h;
+
+        // Fill background color
+        if let Some(color) = cell.fill_color {
+            if color != 0xFFFFFFFF && color != 0 {
+                let r_c = ((color >> 16) & 0xFF) as f32 / 255.0;
+                let g_c = ((color >> 8) & 0xFF) as f32 / 255.0;
+                let b_c = (color & 0xFF) as f32 / 255.0;
+                state.layer.set_fill_color(Color::Rgb(Rgb::new(r_c, g_c, b_c, None)));
+                state.layer.add_rect(printpdf::Rect {
+                    ll: Point::new(Mm(cell_x), Mm(cell_y - cell_h)),
+                    ur: Point::new(Mm(cell_x + cell_w), Mm(cell_y)),
+                    mode: PaintMode::Fill,
+                    winding: WindingOrder::NonZero,
+                });
+                // Reset fill to white
+                state.layer.set_fill_color(Color::Rgb(Rgb::new(1.0, 1.0, 1.0, None)));
+            }
+        }
+
+        // Render text
         let text: String = cell
             .paragraphs
             .iter()
@@ -769,8 +795,6 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
             .collect::<Vec<_>>()
             .join(" ");
         if !text.is_empty() {
-            let cell_x = left + c as f32 * col_w;
-            let cell_y = start_y - (r as f32 * row_h);
             let truncated: String = text.chars().take(40).collect();
             state.layer.use_text(
                 &truncated,
@@ -782,83 +806,100 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
         }
     }
 
-    // Draw grid lines, skipping internal borders for merged cells
-    // Horizontal lines
-    for ri in 0..=rows {
-        let line_y = start_y - ri as f32 * row_h;
-        // Draw segments, skipping where vertically merged
-        let mut seg_start = 0usize;
-        while seg_start < cols {
-            // Skip merged interior (no top border if cell above spans into this row)
-            if ri > 0 && ri < rows && merged[ri][seg_start] {
-                seg_start += 1;
-                continue;
-            }
-            let mut seg_end = seg_start + 1;
-            while seg_end < cols {
-                if ri > 0 && ri < rows && merged[ri][seg_end] {
-                    break;
-                }
-                seg_end += 1;
-            }
-            let x0 = left + seg_start as f32 * col_w;
-            let x1 = left + seg_end as f32 * col_w;
+    // Draw cell borders with per-cell styles
+    let border_width_mm = |w: u8| -> f32 {
+        match w {
+            0 => 0.1, 1 => 0.12, 2 => 0.15, 3 => 0.2,
+            4 => 0.25, 5 => 0.3, 6 => 0.4, _ => 0.5,
+        }
+    };
+    let set_border_style = |layer: &PdfLayerReference, border: &crate::model::table::CellBorder| {
+        let r = ((border.color >> 16) & 0xFF) as f32 / 255.0;
+        let g = ((border.color >> 8) & 0xFF) as f32 / 255.0;
+        let b = (border.color & 0xFF) as f32 / 255.0;
+        layer.set_outline_color(Color::Rgb(Rgb::new(r, g, b, None)));
+        layer.set_outline_thickness(border_width_mm(border.width));
+    };
+    let reset_border_style = |layer: &PdfLayerReference| {
+        layer.set_outline_color(Color::Rgb(Rgb::new(0.0, 0.0, 0.0, None)));
+        layer.set_outline_thickness(0.1);
+    };
+    // Per-cell borders
+    for cell in &table.cells {
+        let r = cell.row_addr as usize;
+        let c = cell.col_addr as usize;
+        if r >= rows || c >= cols { continue; }
+        let cs = cell.col_span.max(1) as usize;
+        let rs = cell.row_span.max(1) as usize;
+        let cx = left + c as f32 * col_w;
+        let cy = start_y - r as f32 * row_h;
+        let cw = cs as f32 * col_w;
+        let ch = rs as f32 * row_h;
+        // Top border
+        if let Some(ref b) = cell.border_top {
+            set_border_style(&state.layer, b);
             state.layer.add_line(Line {
                 points: vec![
-                    (Point::new(Mm(x0), Mm(line_y)), false),
-                    (Point::new(Mm(x1), Mm(line_y)), false),
+                    (Point::new(Mm(cx), Mm(cy)), false),
+                    (Point::new(Mm(cx + cw), Mm(cy)), false),
                 ],
                 is_closed: false,
             });
-            seg_start = seg_end;
+            reset_border_style(&state.layer);
         }
-    }
-
-    // Vertical lines
-    for ci in 0..=cols {
-        let line_x = left + ci as f32 * col_w;
-        let mut seg_start = 0usize;
-        while seg_start < rows {
-            if ci > 0 && ci < cols && merged[seg_start][ci] {
-                seg_start += 1;
-                continue;
-            }
-            let mut seg_end = seg_start + 1;
-            while seg_end < rows {
-                if ci > 0 && ci < cols && merged[seg_end][ci] {
-                    break;
-                }
-                seg_end += 1;
-            }
-            let y0 = start_y - seg_start as f32 * row_h;
-            let y1 = start_y - seg_end as f32 * row_h;
+        // Bottom border
+        if let Some(ref b) = cell.border_bottom {
+            set_border_style(&state.layer, b);
             state.layer.add_line(Line {
                 points: vec![
-                    (Point::new(Mm(line_x), Mm(y0)), false),
-                    (Point::new(Mm(line_x), Mm(y1)), false),
+                    (Point::new(Mm(cx), Mm(cy - ch)), false),
+                    (Point::new(Mm(cx + cw), Mm(cy - ch)), false),
                 ],
                 is_closed: false,
             });
-            seg_start = seg_end;
+            reset_border_style(&state.layer);
+        }
+        // Left border
+        if let Some(ref b) = cell.border_left {
+            set_border_style(&state.layer, b);
+            state.layer.add_line(Line {
+                points: vec![
+                    (Point::new(Mm(cx), Mm(cy)), false),
+                    (Point::new(Mm(cx), Mm(cy - ch)), false),
+                ],
+                is_closed: false,
+            });
+            reset_border_style(&state.layer);
+        }
+        // Right border
+        if let Some(ref b) = cell.border_right {
+            set_border_style(&state.layer, b);
+            state.layer.add_line(Line {
+                points: vec![
+                    (Point::new(Mm(cx + cw), Mm(cy)), false),
+                    (Point::new(Mm(cx + cw), Mm(cy - ch)), false),
+                ],
+                is_closed: false,
+            });
+            reset_border_style(&state.layer);
+        }
+        // If no borders at all, draw default thin black border
+        if cell.border_top.is_none() && cell.border_bottom.is_none()
+            && cell.border_left.is_none() && cell.border_right.is_none()
+        {
+            state.layer.add_line(Line {
+                points: vec![
+                    (Point::new(Mm(cx), Mm(cy)), false),
+                    (Point::new(Mm(cx + cw), Mm(cy)), false),
+                    (Point::new(Mm(cx + cw), Mm(cy - ch)), false),
+                    (Point::new(Mm(cx), Mm(cy - ch)), false),
+                ],
+                is_closed: true,
+            });
         }
     }
 
-    // Outer border (always draw)
     let bottom_y = start_y - rows as f32 * row_h;
-    state.layer.add_line(Line {
-        points: vec![
-            (Point::new(Mm(left), Mm(bottom_y)), false),
-            (Point::new(Mm(right), Mm(bottom_y)), false),
-        ],
-        is_closed: false,
-    });
-    state.layer.add_line(Line {
-        points: vec![
-            (Point::new(Mm(right), Mm(start_y)), false),
-            (Point::new(Mm(right), Mm(bottom_y)), false),
-        ],
-        is_closed: false,
-    });
 
     state.y = bottom_y - 2.0;
 

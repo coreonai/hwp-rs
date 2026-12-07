@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use super::Paragraph;
+use super::{BorderFill, Paragraph};
 
 /// Table control.
 #[derive(Debug, Clone, Default, Serialize)]
@@ -67,4 +67,27 @@ pub struct Cell {
     pub fill_color: Option<u32>,
     /// Paragraphs within the cell.
     pub paragraphs: Vec<Paragraph>,
+}
+
+impl Cell {
+    /// Resolve cell borders from a BorderFill definition.
+    /// Call this after parsing to populate border_left/right/top/bottom and fill_color.
+    pub fn resolve_borders(&mut self, bf: &BorderFill) {
+        let make = |btype: u8, width: u8, color: u32| -> Option<CellBorder> {
+            if btype == 0 {
+                None
+            } else {
+                Some(CellBorder {
+                    border_type: btype,
+                    width,
+                    color,
+                })
+            }
+        };
+        self.border_left = make(bf.border_type_left, bf.border_width_left, bf.border_color_left);
+        self.border_right = make(bf.border_type_right, bf.border_width_right, bf.border_color_right);
+        self.border_top = make(bf.border_type_top, bf.border_width_top, bf.border_color_top);
+        self.border_bottom = make(bf.border_type_bottom, bf.border_width_bottom, bf.border_color_bottom);
+        self.fill_color = bf.fill_color;
+    }
 }

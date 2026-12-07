@@ -68,6 +68,17 @@ fn get_metadata(py: Python<'_>, path: &str) -> PyResult<PyObject> {
     json_mod.call_method1("loads", (json,)).map(|v| v.into())
 }
 
+/// Get document statistics (characters, words, tables, images, etc.).
+/// Returns a dict with counts.
+#[pyfunction]
+fn get_stats(py: Python<'_>, path: &str) -> PyResult<PyObject> {
+    let doc = hwp_parser::parse(path).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let stats = hwp_parser::stats::compute_stats(&doc);
+    let json = serde_json::to_string(&stats).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let json_mod = py.import("json")?;
+    json_mod.call_method1("loads", (json,)).map(|v| v.into())
+}
+
 /// Search for text in an HWP/HWPX file. Returns matching paragraph texts.
 #[pyfunction]
 fn search_text(path: &str, query: &str) -> PyResult<Vec<String>> {
@@ -93,6 +104,7 @@ fn hwp_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(extract_text, m)?)?;
     m.add_function(wrap_pyfunction!(generate_toc, m)?)?;
     m.add_function(wrap_pyfunction!(get_metadata, m)?)?;
+    m.add_function(wrap_pyfunction!(get_stats, m)?)?;
     m.add_function(wrap_pyfunction!(search_text, m)?)?;
     Ok(())
 }
