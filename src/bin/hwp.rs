@@ -150,59 +150,41 @@ fn cmd_grep(args: &[String]) {
 
 fn cmd_diff(args: &[String]) {
     if args.len() < 2 {
-        eprintln!("Usage: hwp diff <file1> <file2>");
+        eprintln!("Usage: hwp diff [--html output.html] <file1> <file2>");
         std::process::exit(1);
     }
-    let doc1 = parse_or_exit(&args[0]);
-    let doc2 = parse_or_exit(&args[1]);
 
-    let texts1: Vec<&str> = doc1.sections.iter()
-        .flat_map(|s| s.paragraphs.iter().map(|p| p.text.as_str()))
-        .filter(|t| !t.is_empty())
-        .collect();
-    let texts2: Vec<&str> = doc2.sections.iter()
-        .flat_map(|s| s.paragraphs.iter().map(|p| p.text.as_str()))
-        .filter(|t| !t.is_empty())
-        .collect();
-
-    // Simple LCS-based diff
-    let n = texts1.len();
-    let m = texts2.len();
-    let mut dp = vec![vec![0u32; m + 1]; n + 1];
-    for i in 1..=n {
-        for j in 1..=m {
-            if texts1[i - 1] == texts2[j - 1] {
-                dp[i][j] = dp[i - 1][j - 1] + 1;
-            } else {
-                dp[i][j] = dp[i - 1][j].max(dp[i][j - 1]);
-            }
-        }
-    }
-
-    // Backtrack
-    let mut result = Vec::new();
-    let (mut i, mut j) = (n, m);
-    while i > 0 || j > 0 {
-        if i > 0 && j > 0 && texts1[i - 1] == texts2[j - 1] {
-            result.push((' ', texts1[i - 1]));
-            i -= 1;
-            j -= 1;
-        } else if j > 0 && (i == 0 || dp[i][j - 1] >= dp[i - 1][j]) {
-            result.push(('+', texts2[j - 1]));
-            j -= 1;
+    let mut html_output: Option<String> = None;
+    let mut files = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--html" && i + 1 < args.len() {
+            html_output = Some(args[i + 1].clone());
+            i += 2;
         } else {
-            result.push(('-', texts1[i - 1]));
-            i -= 1;
+            files.push(args[i].clone());
+            i += 1;
         }
     }
-    result.reverse();
 
-    for (op, text) in &result {
-        match op {
-            '-' => println!("- {}", text),
-            '+' => println!("+ {}", text),
-            _ => println!("  {}", text),
-        }
+    if files.len() < 2 {
+        eprintln!("Usage: hwp diff [--html output.html] <file1> <file2>");
+        std::process::exit(1);
+    }
+
+    let doc1 = parse_or_exit(&files[0]);
+    let doc2 = parse_or_exit(&files[1]);
+    let result = hwp_rs::diff::diff_documents(&doc1, &doc2);
+
+    if let Some(html_path) = html_output {
+        let html = hwp_rs::diff::format_diff_html(&result, &files[0], &files[1]);
+        std::fs::write(&html_path, html).unwrap_or_else(|e| {
+            eprintln!("Error writing HTML: {}", e);
+            std::process::exit(1);
+        });
+        eprintln!("HTML diff written to {}", html_path);
+    } else {
+        print!("{}", hwp_rs::diff::format_diff_text(&result));
     }
 }
 

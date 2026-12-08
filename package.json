@@ -1,0 +1,55 @@
+{
+  "name": "@coreonai/hwp-rs",
+  "version": "0.2.0",
+  "description": "WASM-powered parser for Hancom Office HWP5 (.hwp) and HWPX (.hwpx) documents",
+  "type": "module",
+  "main": "pkg/hwp_rs.js",
+  "types": "npm/index.d.ts",
+  "module": "npm/index.mjs",
+  "exports": {
+    ".": {
+      "types": "./npm/index.d.ts",
+      "import": "./npm/index.mjs",
+      "default": "./pkg/hwp_rs.js"
+    },
+    "./wasm": {
+      "types": "./pkg/hwp_rs.d.ts",
+      "import": "./pkg/hwp_rs.js"
+    }
+  },
+  "files": [
+    "pkg/hwp_rs_bg.wasm",
+    "pkg/hwp_rs.js",
+    "pkg/hwp_rs.d.ts",
+    "pkg/hwp_rs_bg.wasm.d.ts",
+    "npm/index.mjs",
+    "npm/index.d.ts"
+  ],
+  "scripts": {
+    "build": "./scripts/build-npm.sh",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "hwp",
+    "hwpx",
+    "hancom",
+    "hangul",
+    "parser",
+    "korean",
+    "document",
+    "wasm",
+    "webassembly"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/coreonai/hwp-rs"
+  },
+  "homepage": "https://github.com/coreonai/hwp-rs",
+  "bugs": {
+    "url": "https://github.com/coreonai/hwp-rs/issues"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}

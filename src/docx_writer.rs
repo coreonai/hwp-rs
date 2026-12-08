@@ -121,6 +121,25 @@ fn render_paragraph(
                     _ => {}
                 }
             }
+            Control::Comment(comment) => {
+                let text: String = comment
+                    .paragraphs
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !text.is_empty() || !comment.author.is_empty() {
+                    let label = if comment.author.is_empty() {
+                        format!("[Comment: {}]", text)
+                    } else {
+                        format!("[Comment ({}): {}]", comment.author, text)
+                    };
+                    let p = Paragraph::new().add_run(
+                        Run::new().add_text(&label).size(16).italic().color("888888"),
+                    );
+                    return docx.add_paragraph(p);
+                }
+            }
             _ => {}
         }
     }

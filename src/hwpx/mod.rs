@@ -854,6 +854,26 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                             ));
                         }
                     }
+                    // Comment/memo: <hp:tcmt> or <hp:comment>
+                    b"tcmt" | b"comment" => {
+                        if let Some(ref mut para) = current_para {
+                            let author = attr_str(e, b"author").unwrap_or_default();
+                            let date = attr_str(e, b"date").unwrap_or_default();
+                            let text = attr_str(e, b"text").unwrap_or_default();
+                            let mut comment = crate::model::control::Comment {
+                                author,
+                                date,
+                                ..Default::default()
+                            };
+                            if !text.is_empty() {
+                                comment.paragraphs.push(crate::model::Paragraph {
+                                    text,
+                                    ..Default::default()
+                                });
+                            }
+                            para.controls.push(Control::Comment(comment));
+                        }
+                    }
                     // Equation: <hp:eqEdit>
                     b"eqEdit" => {
                         if let Some(ref mut para) = current_para {

@@ -133,6 +133,17 @@ fn convert_paragraph(
                 final_text.push_str(&format!("[^{}]", fne.number));
                 footnotes.push((fne.number, note_text));
             }
+            Control::Comment(comment) => {
+                let text: String = comment
+                    .paragraphs
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !text.is_empty() {
+                    final_text.push_str(&format!(" <!-- {} -->", text));
+                }
+            }
             _ => {}
         }
     }

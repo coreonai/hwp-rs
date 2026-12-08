@@ -87,6 +87,11 @@ pub fn is_heading_style(name: &str) -> bool {
     match_heading_style(name).is_some()
 }
 
+/// Match Korean/English heading style names → level (public for PDF bookmark use).
+pub fn match_heading_style_pub(name: &str) -> Option<u8> {
+    match_heading_style(name)
+}
+
 /// Match Korean/English heading style names → level.
 fn match_heading_style(name: &str) -> Option<u8> {
     let name = name.trim();

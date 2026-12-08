@@ -17,6 +17,8 @@ pub enum Control {
     Bookmark(Bookmark),
     FootnoteEndnote(FootnoteEndnote),
     AutoNumber(AutoNumber),
+    /// Comment / memo annotation.
+    Comment(Comment),
     PageBreak,
     ColumnBreak,
     SectionBreak,
@@ -83,4 +85,15 @@ pub struct FootnoteEndnote {
 pub struct AutoNumber {
     pub num_type: u8,
     pub number: u16,
+}
+
+/// Comment / memo annotation attached to text.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Comment {
+    /// Author of the comment.
+    pub author: String,
+    /// Comment text paragraphs.
+    pub paragraphs: Vec<Paragraph>,
+    /// Creation date string (if available).
+    pub date: String,
 }

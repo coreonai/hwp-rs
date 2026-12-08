@@ -94,8 +94,8 @@ struct PdfState {
     num_columns: u16,
     column_spacing: f32, // mm
     current_column: u16, // 0-based
-    /// Bookmarks: (name, page_index) collected during rendering.
-    bookmarks: Vec<(String, PdfPageIndex)>,
+    /// Bookmarks: (level, name, page_index) collected during rendering.
+    bookmarks: Vec<(u8, String, PdfPageIndex)>,
 }
 
 impl PdfState {
@@ -500,15 +500,37 @@ pub fn write_pdf(
     state.total_pages = state.page_number;
     state.render_page_number();
 
-    // Add PDF bookmarks from TOC headings
-    let toc = crate::toc::generate_toc(hwp);
-    if !toc.is_empty() {
-        // Map (section, paragraph) → page_index from bookmarks collected during rendering
-        for bm in &state.bookmarks {
-            state.doc.add_bookmark(&bm.0, bm.1);
+    // Add PDF bookmarks from collected headings
+    let bookmarks = std::mem::take(&mut state.bookmarks);
+    if !bookmarks.is_empty() {
+        // Render a TOC page at the end
+        state.render_page_number();
+        state.new_page();
+        let toc_page = state.page_idx;
+
+        // Title
+        state.write_text("목차 (Table of Contents)", 14.0, true);
+        state.write_break(1.5);
+
+        // Render each TOC entry with indentation by level
+        for (level, name, _page) in &bookmarks {
+            let indent = "  ".repeat((*level as usize).saturating_sub(1));
+            let entry_size = match level {
+                1 => 11.0,
+                2 => 10.0,
+                _ => 9.0,
+            };
+            let bold = *level <= 1;
+            state.write_text(&format!("{}{}", indent, name), entry_size, bold);
         }
-        // Also add top-level TOC-based bookmarks if not already tracked
-        // (bookmarks are tracked in render_paragraph below)
+
+        // Add bookmark for the TOC page itself
+        state.doc.add_bookmark("목차", toc_page);
+
+        // Add bookmarks for each heading
+        for (_level, name, page) in &bookmarks {
+            state.doc.add_bookmark(name, *page);
+        }
     }
 
     let file = File::create(output.as_ref())?;
@@ -605,6 +627,25 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
                 };
                 state.write_text(&label, 10.0, false);
             }
+            Control::Comment(comment) => {
+                let text: String = comment
+                    .paragraphs
+                    .iter()
+                    .map(|p| p.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !text.is_empty() || !comment.author.is_empty() {
+                    let label = if comment.author.is_empty() {
+                        format!("[Comment: {}]", text)
+                    } else {
+                        format!("[Comment ({}): {}]", comment.author, text)
+                    };
+                    state.write_styled_text(&label, 8.0, &TextStyle {
+                        color: 0x888888,
+                        ..Default::default()
+                    });
+                }
+            }
             _ => {}
         }
     }
@@ -638,22 +679,43 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
         }
     }
 
-    // Track headings for PDF bookmarks
+    // Track headings for PDF bookmarks with level
     if !text.trim().is_empty() {
-        let is_heading = {
-            // Check style name
-            let by_style = hwp.doc_info.styles.get(para.style_id as usize).is_some_and(|s| {
-                crate::toc::is_heading_style(&s.name) || crate::toc::is_heading_style(&s.english_name)
-            });
-            // Or large bold text
-            by_style || (style.bold && font_size >= 14.0) || font_size >= 20.0
-        };
-        if is_heading {
-            state.bookmarks.push((text.trim().to_string(), state.page_idx));
+        let heading_level = detect_heading_level_inline(para, hwp, font_size, style.bold);
+        if let Some(level) = heading_level {
+            state.bookmarks.push((level, text.trim().to_string(), state.page_idx));
         }
     }
 
     state.write_styled_text(text, font_size, &style);
+}
+
+/// Detect heading level inline (for PDF bookmark tracking).
+fn detect_heading_level_inline(
+    para: &Paragraph,
+    hwp: &HwpDocument,
+    font_size: f32,
+    is_bold: bool,
+) -> Option<u8> {
+    // 1. Check style name
+    if let Some(style) = hwp.doc_info.styles.get(para.style_id as usize) {
+        if let Some(level) = crate::toc::match_heading_style_pub(&style.name) {
+            return Some(level);
+        }
+        if let Some(level) = crate::toc::match_heading_style_pub(&style.english_name) {
+            return Some(level);
+        }
+    }
+    // 2. Font size heuristic
+    if is_bold && font_size >= 14.0 {
+        if font_size >= 20.0 { return Some(1); }
+        if font_size >= 16.0 { return Some(2); }
+        return Some(3);
+    }
+    if font_size >= 20.0 {
+        return Some(1);
+    }
+    None
 }
 
 fn render_shape(state: &mut PdfState, shape: &crate::model::shape::ShapeObject) {

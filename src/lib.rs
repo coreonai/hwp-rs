@@ -63,6 +63,8 @@ pub mod markdown;
 pub mod model;
 /// Document statistics (character/word/element counts).
 pub mod stats;
+/// Structural document diff.
+pub mod diff;
 /// Table of Contents generation from document headings.
 pub mod toc;
 

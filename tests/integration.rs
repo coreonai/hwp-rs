@@ -753,3 +753,47 @@ fn hwp_cli_json_works() {
     let _: serde_json::Value = serde_json::from_str(&stdout)
         .expect("json output should be valid JSON");
 }
+
+// ──────────────────────────────────────────────────────────────────────
+// Robustness tests — corrupt/random input should not panic
+// ──────────────────────────────────────────────────────────────────────
+
+#[test]
+fn parse_empty_bytes_returns_error() {
+    let result = hwp_rs::parse_bytes(&[]);
+    assert!(result.is_err());
+}
+
+#[test]
+fn parse_random_bytes_inline_returns_error() {
+    let garbage: Vec<u8> = (0..256).map(|i| (i * 37 + 13) as u8).collect();
+    let result = hwp_rs::parse_bytes(&garbage);
+    assert!(result.is_err());
+}
+
+#[test]
+fn parse_truncated_hwp5_returns_error() {
+    let data = std::fs::read("tests/fixtures/example.hwp").unwrap();
+    // Truncate to 100 bytes (valid CFB header is ~512 bytes)
+    let result = hwp_rs::parse_bytes(&data[..100]);
+    assert!(result.is_err());
+}
+
+#[test]
+fn parse_truncated_hwpx_returns_error() {
+    let data = std::fs::read("tests/fixtures/sample.hwpx").unwrap();
+    // Truncate to 50 bytes (too short for valid ZIP)
+    let result = hwp_rs::parse_bytes(&data[..50]);
+    assert!(result.is_err());
+}
+
+#[test]
+fn diff_documents_does_not_panic() {
+    let doc1 = hwp_rs::parse("tests/fixtures/example.hwp").unwrap();
+    let doc2 = hwp_rs::parse("tests/fixtures/sample.hwpx").unwrap();
+    let result = hwp_rs::diff::diff_documents(&doc1, &doc2);
+    // Both docs have content, so there should be some ops
+    assert!(!result.ops.is_empty());
+    let _text = hwp_rs::diff::format_diff_text(&result);
+    let _html = hwp_rs::diff::format_diff_html(&result, "a.hwp", "b.hwpx");
+}

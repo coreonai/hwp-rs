@@ -1,0 +1,31 @@
+[package]
+name = "hwp-rs-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+hwp-rs = { path = ".." }
+
+# Prevent this from interfering with workspaces
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "fuzz_hwp5"
+path = "fuzz_targets/fuzz_hwp5.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_hwpx"
+path = "fuzz_targets/fuzz_hwpx.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_text_extract"
+path = "fuzz_targets/fuzz_text_extract.rs"
+doc = false

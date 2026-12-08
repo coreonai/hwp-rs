@@ -304,6 +304,27 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                             para.controls.push(Control::Field(
                                 crate::model::control::Field::FileName,
                             ));
+                        } else if ctrl_id == u32::from_le_bytes(*b"tmct") {
+                            // Comment/memo (tcmt reversed)
+                            let mut comment = crate::model::control::Comment::default();
+                            // Parse author from payload if available
+                            // Payload structure: varies, but typically contains
+                            // author name as null-terminated UTF-16LE string
+                            if record.payload.len() >= 4 {
+                                // Try to extract author name (UTF-16LE)
+                                let name_len = u16::from_le_bytes(
+                                    [record.payload[0], record.payload[1]]
+                                ) as usize;
+                                if name_len > 0 && record.payload.len() >= 2 + name_len * 2 {
+                                    let name_bytes = &record.payload[2..2 + name_len * 2];
+                                    let u16s: Vec<u16> = name_bytes
+                                        .chunks_exact(2)
+                                        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                                        .collect();
+                                    comment.author = String::from_utf16_lossy(&u16s);
+                                }
+                            }
+                            para.controls.push(Control::Comment(comment));
                         } else if ctrl_id == u32::from_le_bytes(*b"onta") {
                             // Auto number (atno reversed)
                             let num_type = if record.payload.len() >= 4 {
