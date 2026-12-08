@@ -114,17 +114,14 @@ fn convert_paragraph(
             Control::Equation(eq) => {
                 final_text.push_str(&format!(" ${}$", eq.script));
             }
-            Control::Field(field) => match field {
-                Field::Hyperlink { url, text } => {
-                    // If the link text appears in final_text, wrap it
-                    if !text.is_empty() && final_text.contains(text.as_str()) {
-                        final_text =
-                            final_text.replace(text.as_str(), &format!("[{}]({})", text, url));
-                    } else {
-                        final_text.push_str(&format!(" [{}]({})", if text.is_empty() { url } else { text }, url));
-                    }
+            Control::Field(Field::Hyperlink { url, text }) => {
+                // If the link text appears in final_text, wrap it
+                if !text.is_empty() && final_text.contains(text.as_str()) {
+                    final_text =
+                        final_text.replace(text.as_str(), &format!("[{}]({})", text, url));
+                } else {
+                    final_text.push_str(&format!(" [{}]({})", if text.is_empty() { url } else { text }, url));
                 }
-                _ => {}
             },
             Control::FootnoteEndnote(fne) => {
                 let note_text = fne
@@ -395,7 +392,7 @@ fn picture_markdown(shape: &ShapeObject) -> String {
         ShapeObject::Container { children } => {
             children
                 .iter()
-                .map(|c| picture_markdown(c))
+                .map(picture_markdown)
                 .collect::<Vec<_>>()
                 .join("")
         }

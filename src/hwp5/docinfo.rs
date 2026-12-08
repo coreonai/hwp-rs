@@ -48,6 +48,7 @@ pub fn parse_doc_info<R: Read + Seek>(
 }
 
 /// Parse DocInfo records into a DocInfo struct.
+#[allow(clippy::field_reassign_with_default)]
 fn parse_doc_info_records(records: &[Record]) -> Result<DocInfo> {
     let mut info = DocInfo::default();
     // Initialize 7 font lists (one per script type)
@@ -90,7 +91,7 @@ fn parse_doc_info_records(records: &[Record]) -> Result<DocInfo> {
                 }
             }
             TAG_TAB_DEF => {
-                info.tab_defs.push(TabDef::default());
+                info.tab_defs.push(parse_tab_def(&record.payload));
             }
             TAG_NUMBERING => {
                 info.numberings.push(Numbering::default());
@@ -385,6 +386,31 @@ fn parse_para_shape(data: &[u8]) -> Result<ParaShape> {
     ps.border_fill_id = c.read_u16::<LittleEndian>()?;
 
     Ok(ps)
+}
+
+fn parse_tab_def(data: &[u8]) -> TabDef {
+    use crate::model::TabItem;
+    let mut td = TabDef::default();
+    if data.len() < 8 {
+        return td;
+    }
+    let props = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
+    td.auto_tab_left = props & 1 != 0;
+    td.auto_tab_right = props & 2 != 0;
+    let count = u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
+    let mut offset = 8;
+    for _ in 0..count {
+        if offset + 6 > data.len() {
+            break;
+        }
+        let position = u32::from_le_bytes([data[offset], data[offset + 1], data[offset + 2], data[offset + 3]]);
+        let kind = data[offset + 4];
+        let leader = data[offset + 5];
+        td.tab_items.push(TabItem { position, kind, leader });
+        // Each item is 8 bytes (position:4 + kind:1 + leader:1 + fill:2)
+        offset += 8;
+    }
+    td
 }
 
 fn parse_border_fill(data: &[u8]) -> Result<BorderFill> {

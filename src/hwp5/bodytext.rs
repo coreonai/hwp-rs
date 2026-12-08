@@ -167,7 +167,7 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                 if let Some(para) = current_para.take() {
                     if hf_state.is_some() {
                         // Inside header/footer — collect paragraphs
-                        hf_state.as_mut().unwrap().paragraphs.push(para);
+                        if let Some(ref mut hf) = hf_state { hf.paragraphs.push(para); }
                     } else if footnote_state.is_some() {
                         // Inside footnote — collect into footnote paragraphs
                         footnote_state.as_mut().unwrap().paragraphs.push(para);
@@ -386,10 +386,10 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                     }
                 }
             }
-            TAG_LIST_HEADER => {
+            TAG_LIST_HEADER
                 // Inside a table, LIST_HEADER records after TAG_TABLE are cell definitions.
                 // Cell data starts at offset 8 (after 2-byte para_count + 4-byte properties + 2 extra bytes).
-                if !table_stack.is_empty() && record.payload.len() >= 30 {
+                if !table_stack.is_empty() && record.payload.len() >= 30 => {
                     // Flush current paragraph into the previous cell before starting a new cell
                     if let Some(para) = current_para.take() {
                         push_paragraph(&mut paragraphs, &mut table_stack, para);
@@ -404,7 +404,6 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                         }
                     }
                 }
-            }
             _ => {
                 // Other tags: line seg, range tag, shapes, etc.
             }
@@ -559,6 +558,7 @@ fn flush_non_picture_gso(
     }
 }
 
+#[allow(clippy::ptr_arg)]
 fn push_paragraph(
     paragraphs: &mut Vec<Paragraph>,
     table_stack: &mut Vec<TableBuildState>,
@@ -577,6 +577,7 @@ fn push_paragraph(
     paragraphs.push(para);
 }
 
+#[allow(clippy::field_reassign_with_default)]
 fn parse_page_def(data: &[u8]) -> Result<PageDef> {
     if data.len() < 40 {
         return Ok(PageDef::default());

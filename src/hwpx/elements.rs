@@ -35,8 +35,8 @@ pub fn parse_charshape_element(e: &BytesStart<'_>) -> CharShape {
         cs.shade_color = c & 0x00FFFFFF;
     }
 
-    cs.bold = attr_str(e, b"Bold").map_or(false, |v| v == "1" || v == "true");
-    cs.italic = attr_str(e, b"Italic").map_or(false, |v| v == "1" || v == "true");
+    cs.bold = attr_str(e, b"Bold").is_some_and(|v| v == "1" || v == "true");
+    cs.italic = attr_str(e, b"Italic").is_some_and(|v| v == "1" || v == "true");
 
     if let Some(u) = attr_parse::<u8>(e, b"UnderlineType") {
         cs.underline = UnderlineType::from(u);
@@ -185,6 +185,7 @@ pub fn apply_page_margin(pd: &mut PageDef, e: &BytesStart<'_>) {
 }
 
 /// Parse a `<TABLE>` element.
+#[allow(clippy::field_reassign_with_default)]
 pub fn parse_table_element(e: &BytesStart<'_>) -> Table {
     let mut table = Table::default();
     // Try both PascalCase (HWP5-style) and camelCase (HWPX-style) attribute names

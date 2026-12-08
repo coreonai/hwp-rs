@@ -19,6 +19,12 @@ struct TextStyle {
     strikeout: bool,
     color: u32,
     align: crate::model::parashape::Alignment,
+    /// Left margin in mm (from ParaShape).
+    margin_left: f32,
+    /// Right margin in mm (from ParaShape).
+    margin_right: f32,
+    /// First-line indent in mm (positive = indent, negative = hanging).
+    indent: f32,
 }
 /// HWP unit = 1/7200 inch.  1 inch = 25.4 mm → 1 HWP unit = 25.4/7200 mm.
 const HWP_TO_MM: f32 = 25.4 / 7200.0;
@@ -237,8 +243,8 @@ impl PdfState {
 
     fn write_styled_text(&mut self, text: &str, font_size: f32, style: &TextStyle) {
         let line_h = font_size * LINE_HEIGHT_FACTOR / 2.8;
-        let max_width = self.column_width();
-        let chars_per_line = (max_width / (font_size * 0.35)).max(10.0) as usize;
+        let avail_width = self.column_width() - style.margin_left - style.margin_right;
+        let chars_per_line = (avail_width / (font_size * 0.35)).max(10.0) as usize;
 
         let lines = wrap_text(text, chars_per_line);
 
@@ -250,10 +256,12 @@ impl PdfState {
             self.layer.set_fill_color(Color::Rgb(Rgb::new(r, g, b, None)));
         }
 
-        for line in &lines {
+        for (line_idx, line) in lines.iter().enumerate() {
             self.check_page(line_h);
-            let col_left = self.column_left();
-            let col_w = self.column_width();
+            let col_left = self.column_left() + style.margin_left;
+            let col_w = avail_width;
+            // First-line indent (only on first line)
+            let extra_indent = if line_idx == 0 { style.indent } else { 0.0 };
             // Approximate text width
             let text_w = line.chars().count() as f32 * font_size * 0.35;
             let x = match style.align {
@@ -261,9 +269,9 @@ impl PdfState {
                     col_left + (col_w - text_w).max(0.0) / 2.0
                 }
                 crate::model::parashape::Alignment::Right => {
-                    col_left + (col_w - text_w).max(0.0)
+                    col_left + (col_w - text_w - style.margin_right).max(0.0)
                 }
-                _ => col_left, // Left, Justify, Distribute → left-aligned
+                _ => col_left + extra_indent, // Left, Justify, Distribute
             };
             self.layer
                 .use_text(line.as_str(), font_size, Mm(x), Mm(self.y), &self.font);
@@ -337,7 +345,7 @@ impl PdfState {
 
 /// Simple word-wrap for mixed Korean/Latin text.
 fn to_circle_num(n: u16) -> char {
-    if n >= 1 && n <= 20 {
+    if (1..=20).contains(&n) {
         char::from_u32(0x2460 + (n - 1) as u32).unwrap_or('?')
     } else {
         '?'
@@ -360,11 +368,11 @@ fn to_roman(n: u16) -> String {
 }
 
 fn to_alpha_upper(n: u16) -> char {
-    if n >= 1 && n <= 26 { (b'A' + (n - 1) as u8) as char } else { '?' }
+    if (1..=26).contains(&n) { (b'A' + (n - 1) as u8) as char } else { '?' }
 }
 
 fn to_alpha_lower(n: u16) -> char {
-    if n >= 1 && n <= 26 { (b'a' + (n - 1) as u8) as char } else { '?' }
+    if (1..=26).contains(&n) { (b'a' + (n - 1) as u8) as char } else { '?' }
 }
 
 fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
@@ -612,11 +620,14 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
     // Get paragraph alignment from ParaShape
     if let Some(ps) = hwp.doc_info.para_shapes.get(para.para_shape_id as usize) {
         style.align = ps.align;
+        style.margin_left = ps.margin_left as f32 * HWP_TO_MM;
+        style.margin_right = ps.margin_right as f32 * HWP_TO_MM;
+        style.indent = ps.indent as f32 * HWP_TO_MM;
     }
     if let Some(cr) = para.char_runs.first() {
         if let Some(cs) = hwp.doc_info.char_shapes.get(cr.char_shape_id as usize) {
             let sz = cs.height as f32 / 100.0;
-            if sz >= 6.0 && sz <= 72.0 {
+            if (6.0..=72.0).contains(&sz) {
                 font_size = sz;
             }
             style.bold = cs.bold;
@@ -631,7 +642,7 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
     if !text.trim().is_empty() {
         let is_heading = {
             // Check style name
-            let by_style = hwp.doc_info.styles.get(para.style_id as usize).map_or(false, |s| {
+            let by_style = hwp.doc_info.styles.get(para.style_id as usize).is_some_and(|s| {
                 crate::toc::is_heading_style(&s.name) || crate::toc::is_heading_style(&s.english_name)
             });
             // Or large bold text
@@ -814,7 +825,7 @@ fn render_picture(
             state.check_page(render_h + 2.0);
 
             // Try to decode and embed the image
-            if let Ok(dyn_img) = image_crate::load_from_memory(&bytes) {
+            if let Ok(dyn_img) = image_crate::load_from_memory(bytes) {
                 let image = Image::from_dynamic_image(&dyn_img);
                 let transform = ImageTransform {
                     translate_x: Some(Mm(state.geom.margin_left)),
@@ -833,7 +844,7 @@ fn render_picture(
     state.write_text("[Image]", 9.0, false);
 }
 
-fn resolve_bin_data<'a>(hwp: &'a HwpDocument, bin_data_id: u16) -> Option<&'a [u8]> {
+fn resolve_bin_data(hwp: &HwpDocument, bin_data_id: u16) -> Option<&[u8]> {
     // bin_data_id is 1-based index into bin_data_defs
     let idx = bin_data_id.checked_sub(1)? as usize;
     let _def = hwp.doc_info.bin_data_defs.get(idx)?;
@@ -890,9 +901,7 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
     let total_col_w: f32 = col_widths.iter().sum();
     if total_col_w < 1.0 {
         let eq_w = content_w / cols as f32;
-        for w in &mut col_widths {
-            *w = eq_w;
-        }
+        col_widths.fill(eq_w);
     } else if total_col_w > content_w * 1.05 {
         // Scale down to fit content width
         let scale = content_w / total_col_w;
@@ -905,8 +914,7 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
     }
     // Clamp row heights to reasonable range
     for h in &mut row_heights {
-        if *h < 3.0 { *h = 3.0; }
-        if *h > 80.0 { *h = 80.0; }
+        *h = (*h).clamp(3.0, 80.0);
     }
 
     // Precompute column X offsets and row Y offsets
@@ -1129,7 +1137,7 @@ fn resolve_font(font_dir: Option<&Path>) -> Result<std::path::PathBuf, Box<dyn s
 }
 
 fn font_cache_dir() -> std::path::PathBuf {
-    let base = dirs_cache().unwrap_or_else(|| std::env::temp_dir());
+    let base = dirs_cache().unwrap_or_else(std::env::temp_dir);
     let dir = base.join("hwp-rs").join("fonts");
     std::fs::create_dir_all(&dir).ok();
     dir

@@ -18,6 +18,7 @@ use crate::model::{
 use elements::*;
 
 /// Parse an HWPX (ZIP-based XML) document from a reader.
+#[allow(clippy::field_reassign_with_default)]
 pub fn parse_hwpx<R: Read + Seek>(reader: R) -> Result<HwpDocument> {
     let mut archive = zip::ZipArchive::new(reader)?;
 
@@ -38,6 +39,7 @@ pub fn parse_hwpx<R: Read + Seek>(reader: R) -> Result<HwpDocument> {
 
     // 3. Parse header.xml for doc_info (charPr, paraPr, styles, fonts)
     let mut doc = HwpDocument::default();
+    #[allow(clippy::field_reassign_with_default)]
     let mut doc_info = DocInfo::default();
     doc_info.fonts = vec![Vec::new(); 7];
 
@@ -199,8 +201,8 @@ fn parse_header_xml(xml: &str, doc_info: &mut DocInfo) -> Result<()> {
     // State for multi-element parsing
     let mut current_charpr: Option<CharShape> = None;
     let mut current_parapr: Option<ParaShape> = None;
-    let mut in_switch_default = false;
-    let mut in_switch_case = false;
+    let mut _in_switch_default = false;
+    let mut _in_switch_case = false;
 
     loop {
         match reader.read_event_into(&mut buf) {
@@ -462,8 +464,8 @@ fn parse_header_xml(xml: &str, doc_info: &mut DocInfo) -> Result<()> {
                     }
 
                     // Skip hp:switch/hp:case/hp:default — we parse the first occurrence
-                    b"case" => { in_switch_case = true; }
-                    b"default" => { in_switch_default = true; }
+                    b"case" => { _in_switch_case = true; }
+                    b"default" => { _in_switch_default = true; }
 
                     // Handle writer-generated tags (charShape/paraShape with flat attrs)
                     b"charShape" | b"CHARSHAPE" => {
@@ -515,8 +517,8 @@ fn parse_header_xml(xml: &str, doc_info: &mut DocInfo) -> Result<()> {
                             doc_info.para_shapes.push(ps);
                         }
                     }
-                    b"case" => { in_switch_case = false; }
-                    b"default" => { in_switch_default = false; }
+                    b"case" => { _in_switch_case = false; }
+                    b"default" => { _in_switch_default = false; }
                     _ => {}
                 }
             }

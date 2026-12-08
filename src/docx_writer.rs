@@ -134,6 +134,8 @@ fn render_paragraph(
     let mut font_size = 20usize; // 10pt in half-points
     let mut is_bold = false;
     let mut is_italic = false;
+    let mut is_underline = false;
+    let mut is_strikeout = false;
     let mut text_color = String::from("000000");
 
     if let Some(cr) = para.char_runs.first() {
@@ -144,6 +146,8 @@ fn render_paragraph(
             font_size = (cs.height as usize / 50).max(12);
             is_bold = cs.bold;
             is_italic = cs.italic;
+            is_underline = cs.underline != crate::model::charshape::UnderlineType::None;
+            is_strikeout = cs.strikeout != crate::model::charshape::StrikeoutType::None;
             text_color = format!("{:06X}", cs.text_color);
         }
     }
@@ -167,6 +171,12 @@ fn render_paragraph(
     }
     if is_italic {
         run = run.italic();
+    }
+    if is_underline {
+        run = run.underline("single");
+    }
+    if is_strikeout {
+        run = run.strike();
     }
 
     let mut p = Paragraph::new().add_run(run);

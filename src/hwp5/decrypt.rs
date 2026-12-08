@@ -52,7 +52,7 @@ pub fn verify_password(encrypted_docinfo: &[u8], password: &str) -> Option<[u8; 
     let _level = (decrypted[1] >> 2) & 0x0F;
 
     // DocumentProperties tag is typically the first record (tag 16)
-    if tag_id >= 16 && tag_id <= 255 {
+    if (16..=255).contains(&tag_id) {
         Some(key)
     } else {
         None

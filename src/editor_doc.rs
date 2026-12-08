@@ -508,7 +508,7 @@ pub fn editor_doc_to_hwp_doc(edoc: &EditorDoc, original: &HwpDocument) -> HwpDoc
         doc.sections[si].paragraphs = esec
             .paragraphs
             .iter()
-            .map(|ep| rebuild_paragraph(ep))
+            .map(rebuild_paragraph)
             .collect();
     }
 
@@ -531,7 +531,7 @@ fn rebuild_paragraph(ep: &EditorParagraph) -> Paragraph {
     let controls: Vec<Control> = ep
         .controls
         .iter()
-        .filter_map(|ec| rebuild_control(ec))
+        .filter_map(rebuild_control)
         .collect();
 
     Paragraph {
@@ -609,9 +609,7 @@ fn rebuild_control(ec: &EditorControl) -> Option<Control> {
             } else {
                 text.split('\n')
                     .map(|line| {
-                        let mut p = Paragraph::default();
-                        p.text = line.to_string();
-                        p
+                        Paragraph { text: line.to_string(), ..Default::default() }
                     })
                     .collect()
             };

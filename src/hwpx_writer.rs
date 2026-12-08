@@ -660,7 +660,7 @@ fn write_sec_pr<W: Write>(xw: &mut Writer<W>, section: &Section, di: &DocInfo) -
     if !section.header.is_empty() {
         xw.write_event(Event::Start(BytesStart::new("hp:header")))?;
         for para in &section.header {
-            write_paragraph(xw, para, &di, section, false)?;
+            write_paragraph(xw, para, di, section, false)?;
         }
         xw.write_event(Event::End(BytesEnd::new("hp:header")))?;
     }
@@ -669,7 +669,7 @@ fn write_sec_pr<W: Write>(xw: &mut Writer<W>, section: &Section, di: &DocInfo) -
     if !section.footer.is_empty() {
         xw.write_event(Event::Start(BytesStart::new("hp:footer")))?;
         for para in &section.footer {
-            write_paragraph(xw, para, &di, section, false)?;
+            write_paragraph(xw, para, di, section, false)?;
         }
         xw.write_event(Event::End(BytesEnd::new("hp:footer")))?;
     }

@@ -413,7 +413,7 @@ async fn ai_generate_handler(
 
     // Stream the SSE response from Claude API directly to the client
     let stream = api_resp.bytes_stream().map(|chunk| {
-        chunk.map(|b| b).map_err(|e| {
+        chunk.map_err(|e| {
             std::io::Error::new(std::io::ErrorKind::Other, e)
         })
     });
