@@ -323,6 +323,37 @@ impl PdfState {
 }
 
 /// Simple word-wrap for mixed Korean/Latin text.
+fn to_circle_num(n: u16) -> char {
+    if n >= 1 && n <= 20 {
+        char::from_u32(0x2460 + (n - 1) as u32).unwrap_or('?')
+    } else {
+        '?'
+    }
+}
+
+fn to_roman(n: u16) -> String {
+    let values = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
+                  (100, "C"), (90, "XC"), (50, "L"), (40, "XL"),
+                  (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+    let mut result = String::new();
+    let mut remaining = n as u32;
+    for (val, sym) in &values {
+        while remaining >= *val {
+            result.push_str(sym);
+            remaining -= val;
+        }
+    }
+    result
+}
+
+fn to_alpha_upper(n: u16) -> char {
+    if n >= 1 && n <= 26 { (b'A' + (n - 1) as u8) as char } else { '?' }
+}
+
+fn to_alpha_lower(n: u16) -> char {
+    if n >= 1 && n <= 26 { (b'a' + (n - 1) as u8) as char } else { '?' }
+}
+
 fn wrap_text(text: &str, max_chars: usize) -> Vec<String> {
     if text.is_empty() {
         return vec![String::new()];
@@ -540,6 +571,18 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
                     }
                     _ => {}
                 }
+            }
+            Control::AutoNumber(an) => {
+                // Render auto number inline (bullet/numbering)
+                let label = match an.num_type {
+                    0 => format!("{}. ", an.number),       // digit
+                    1 => format!("{}. ", to_circle_num(an.number)), // circle number
+                    2 => format!("{}. ", to_roman(an.number)),      // roman
+                    3 => format!("{}. ", to_alpha_upper(an.number)), // A, B, C
+                    4 => format!("{}. ", to_alpha_lower(an.number)), // a, b, c
+                    _ => format!("{}. ", an.number),
+                };
+                state.write_text(&label, 10.0, false);
             }
             _ => {}
         }
@@ -803,27 +846,65 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
 
     let rows = table.rows as usize;
     let cols = table.cols as usize;
-    let col_w = state.geom.content_width() / cols as f32;
-    let row_h = 5.0;
     let font_size = 8.0;
 
-    // Build a merge map: cells that are covered by a spanning cell
-    let mut merged: Vec<Vec<bool>> = vec![vec![false; cols]; rows];
+    // Compute column widths and row heights from actual cell dimensions.
+    // col_widths[c] = width of column c in mm; row_heights[r] = height of row r in mm.
+    let mut col_widths = vec![0.0f32; cols];
+    let mut row_heights = vec![5.0f32; rows]; // 5mm default
     for cell in &table.cells {
-        let r = cell.row_addr as usize;
         let c = cell.col_addr as usize;
-        let rs = (cell.row_span.max(1)) as usize;
-        let cs = (cell.col_span.max(1)) as usize;
-        for dr in 0..rs {
-            for dc in 0..cs {
-                if (dr > 0 || dc > 0) && r + dr < rows && c + dc < cols {
-                    merged[r + dr][c + dc] = true;
-                }
+        let r = cell.row_addr as usize;
+        if c < cols && cell.col_span <= 1 && cell.width > 0 {
+            let w = cell.width as f32 * HWP_TO_MM;
+            if w > col_widths[c] {
+                col_widths[c] = w;
+            }
+        }
+        if r < rows && cell.row_span <= 1 && cell.height > 0 {
+            let h = cell.height as f32 * HWP_TO_MM;
+            if h > row_heights[r] {
+                row_heights[r] = h;
             }
         }
     }
+    // Fallback: if no cell provided widths, use equal distribution
+    let content_w = state.geom.content_width();
+    let total_col_w: f32 = col_widths.iter().sum();
+    if total_col_w < 1.0 {
+        let eq_w = content_w / cols as f32;
+        for w in &mut col_widths {
+            *w = eq_w;
+        }
+    } else if total_col_w > content_w * 1.05 {
+        // Scale down to fit content width
+        let scale = content_w / total_col_w;
+        for w in &mut col_widths {
+            *w *= scale;
+        }
+        for h in &mut row_heights {
+            *h *= scale;
+        }
+    }
+    // Clamp row heights to reasonable range
+    for h in &mut row_heights {
+        if *h < 3.0 { *h = 3.0; }
+        if *h > 80.0 { *h = 80.0; }
+    }
 
-    let table_h = rows as f32 * row_h + 2.0;
+    // Precompute column X offsets and row Y offsets
+    let mut col_x = vec![0.0f32; cols + 1];
+    col_x[0] = 0.0;
+    for c in 0..cols {
+        col_x[c + 1] = col_x[c] + col_widths[c];
+    }
+    let mut row_y = vec![0.0f32; rows + 1];
+    row_y[0] = 0.0;
+    for r in 0..rows {
+        row_y[r + 1] = row_y[r] + row_heights[r];
+    }
+
+    let table_h: f32 = row_heights.iter().sum::<f32>() + 2.0;
     state.check_page(table_h);
 
     let start_y = state.y;
@@ -838,10 +919,12 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
         }
         let cs = cell.col_span.max(1) as usize;
         let rs = cell.row_span.max(1) as usize;
-        let cell_x = left + c as f32 * col_w;
-        let cell_y = start_y - r as f32 * row_h;
-        let cell_w = cs as f32 * col_w;
-        let cell_h = rs as f32 * row_h;
+        let cell_x = left + col_x[c];
+        let cell_y = start_y - row_y[r];
+        let c_end = (c + cs).min(cols);
+        let r_end = (r + rs).min(rows);
+        let cell_w = col_x[c_end] - col_x[c];
+        let cell_h = row_y[r_end] - row_y[r];
 
         // Fill background color
         if let Some(color) = cell.fill_color {
@@ -874,7 +957,7 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
                 &truncated,
                 font_size,
                 Mm(cell_x + 1.0),
-                Mm(cell_y - row_h + 1.5),
+                Mm(cell_y - cell_h + 1.5),
                 &state.font,
             );
         }
@@ -905,10 +988,12 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
         if r >= rows || c >= cols { continue; }
         let cs = cell.col_span.max(1) as usize;
         let rs = cell.row_span.max(1) as usize;
-        let cx = left + c as f32 * col_w;
-        let cy = start_y - r as f32 * row_h;
-        let cw = cs as f32 * col_w;
-        let ch = rs as f32 * row_h;
+        let cx = left + col_x[c];
+        let cy = start_y - row_y[r];
+        let c_end = (c + cs).min(cols);
+        let r_end = (r + rs).min(rows);
+        let cw = col_x[c_end] - col_x[c];
+        let ch = row_y[r_end] - row_y[r];
         // Top border
         if let Some(ref b) = cell.border_top {
             set_border_style(&state.layer, b);
@@ -973,7 +1058,7 @@ fn render_table(state: &mut PdfState, table: &crate::model::table::Table) {
         }
     }
 
-    let bottom_y = start_y - rows as f32 * row_h;
+    let bottom_y = start_y - row_y[rows];
 
     state.y = bottom_y - 2.0;
 

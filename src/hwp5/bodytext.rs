@@ -304,6 +304,21 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                             para.controls.push(Control::Field(
                                 crate::model::control::Field::FileName,
                             ));
+                        } else if ctrl_id == u32::from_le_bytes(*b"onta") {
+                            // Auto number (atno reversed)
+                            let num_type = if record.payload.len() >= 4 {
+                                record.payload[0]
+                            } else {
+                                0
+                            };
+                            let number = if record.payload.len() >= 6 {
+                                u16::from_le_bytes([record.payload[4], record.payload[5]])
+                            } else {
+                                0
+                            };
+                            para.controls.push(Control::AutoNumber(
+                                crate::model::control::AutoNumber { num_type, number },
+                            ));
                         } else {
                             para.controls.push(Control::Unknown {
                                 ctrl_id,

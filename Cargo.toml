@@ -13,9 +13,8 @@ readme = "README.md"
 exclude = ["python/", "examples/", ".github/", "target/"]
 
 [lib]
-# rlib for standard Rust usage; cdylib only needed for WASM builds.
-# Publishing to crates.io with rlib only avoids build issues for consumers.
-crate-type = ["rlib"]
+# rlib for standard Rust library usage; cdylib for WASM (wasm-pack) builds.
+crate-type = ["cdylib", "rlib"]
 
 [features]
 default = ["editor", "pdf"]
