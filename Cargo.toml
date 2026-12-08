@@ -54,6 +54,10 @@ wasm-bindgen = { version = "0.2", optional = true }
 js-sys = { version = "0.3", optional = true }
 
 [[bin]]
+name = "hwp"
+path = "src/bin/hwp.rs"
+
+[[bin]]
 name = "json_dump"
 path = "src/bin/json_dump.rs"
 required-features = ["editor"]

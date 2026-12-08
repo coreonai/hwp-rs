@@ -312,6 +312,41 @@ fn render_table(mut docx: Docx, table: &crate::model::table::Table) -> Docx {
                 if cell.row_span > 1 {
                     tc = tc.vertical_merge(docx_rs::VMergeType::Restart);
                 }
+                // Cell width (HWP units → twips: 1 HWP unit = 1/7200 inch, 1 twip = 1/1440 inch)
+                if cell.width > 0 {
+                    let twips = (cell.width as f64 * 1440.0 / 7200.0) as usize;
+                    tc = tc.width(twips, WidthType::Dxa);
+                }
+                // Cell borders
+                let make_docx_border = |b: &crate::model::table::CellBorder, pos: TableCellBorderPosition| -> TableCellBorder {
+                    let color_hex = format!("{:06X}", b.color & 0xFFFFFF);
+                    let sz = match b.width {
+                        0 => 2, 1 => 3, 2 => 4, 3 => 5, 4 => 6, 5 => 7, 6 => 8, _ => 12,
+                    };
+                    TableCellBorder::new(pos)
+                        .color(color_hex)
+                        .size(sz)
+                        .border_type(BorderType::Single)
+                };
+                if let Some(ref b) = cell.border_top {
+                    tc = tc.set_border(make_docx_border(b, TableCellBorderPosition::Top));
+                }
+                if let Some(ref b) = cell.border_bottom {
+                    tc = tc.set_border(make_docx_border(b, TableCellBorderPosition::Bottom));
+                }
+                if let Some(ref b) = cell.border_left {
+                    tc = tc.set_border(make_docx_border(b, TableCellBorderPosition::Left));
+                }
+                if let Some(ref b) = cell.border_right {
+                    tc = tc.set_border(make_docx_border(b, TableCellBorderPosition::Right));
+                }
+                // Cell background fill color
+                if let Some(color) = cell.fill_color {
+                    if color != 0xFFFFFFFF && color != 0 {
+                        let fill_hex = format!("{:06X}", color & 0xFFFFFF);
+                        tc = tc.shading(Shading::new().fill(fill_hex).color("auto".to_string()).shd_type(ShdType::Clear));
+                    }
+                }
             }
             cells.push(tc);
         }

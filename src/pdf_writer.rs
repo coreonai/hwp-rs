@@ -18,6 +18,7 @@ struct TextStyle {
     underline_color: u32,
     strikeout: bool,
     color: u32,
+    align: crate::model::parashape::Alignment,
 }
 /// HWP unit = 1/7200 inch.  1 inch = 25.4 mm → 1 HWP unit = 25.4/7200 mm.
 const HWP_TO_MM: f32 = 25.4 / 7200.0;
@@ -251,7 +252,19 @@ impl PdfState {
 
         for line in &lines {
             self.check_page(line_h);
-            let x = self.column_left();
+            let col_left = self.column_left();
+            let col_w = self.column_width();
+            // Approximate text width
+            let text_w = line.chars().count() as f32 * font_size * 0.35;
+            let x = match style.align {
+                crate::model::parashape::Alignment::Center => {
+                    col_left + (col_w - text_w).max(0.0) / 2.0
+                }
+                crate::model::parashape::Alignment::Right => {
+                    col_left + (col_w - text_w).max(0.0)
+                }
+                _ => col_left, // Left, Justify, Distribute → left-aligned
+            };
             self.layer
                 .use_text(line.as_str(), font_size, Mm(x), Mm(self.y), &self.font);
             // Simulate bold by drawing text again with slight offset
@@ -596,6 +609,10 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
 
     let mut font_size = 10.0f32;
     let mut style = TextStyle::default();
+    // Get paragraph alignment from ParaShape
+    if let Some(ps) = hwp.doc_info.para_shapes.get(para.para_shape_id as usize) {
+        style.align = ps.align;
+    }
     if let Some(cr) = para.char_runs.first() {
         if let Some(cs) = hwp.doc_info.char_shapes.get(cr.char_shape_id as usize) {
             let sz = cs.height as f32 / 100.0;

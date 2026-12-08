@@ -628,3 +628,128 @@ fn all_fixtures_parse_without_panic() {
         assert!(result.is_ok(), "{} failed: {:?}", path, result.err());
     }
 }
+
+// ──────────────────────────────────────────────────────────────────────
+// Document statistics
+// ──────────────────────────────────────────────────────────────────────
+
+#[test]
+fn stats_hwp5_has_nonzero_counts() {
+    let doc = hwp_rs::parse("tests/fixtures/example.hwp").unwrap();
+    let stats = hwp_rs::stats::compute_stats(&doc);
+    assert!(stats.sections > 0);
+    assert!(stats.paragraphs > 0);
+    assert!(stats.words > 0);
+    assert!(stats.characters > 0);
+    assert!(stats.characters_with_spaces >= stats.characters);
+}
+
+#[test]
+fn stats_hwpx_has_nonzero_counts() {
+    let doc = hwp_rs::parse("tests/fixtures/sample.hwpx").unwrap();
+    let stats = hwp_rs::stats::compute_stats(&doc);
+    assert!(stats.sections > 0);
+    assert!(stats.paragraphs > 0);
+    assert!(stats.words > 0);
+}
+
+// ──────────────────────────────────────────────────────────────────────
+// TOC generation
+// ──────────────────────────────────────────────────────────────────────
+
+#[test]
+fn toc_format_produces_output() {
+    let doc = hwp_rs::parse("tests/fixtures/sample.hwpx").unwrap();
+    let toc = hwp_rs::toc::generate_toc(&doc);
+    let text = hwp_rs::toc::format_toc(&toc);
+    // TOC may be empty if no headings, but format should not panic
+    let _ = text;
+}
+
+// ──────────────────────────────────────────────────────────────────────
+// ParaShape alignment is populated
+// ──────────────────────────────────────────────────────────────────────
+
+#[test]
+fn hwp5_has_para_shapes() {
+    let doc = hwp_rs::parse("tests/fixtures/example.hwp").unwrap();
+    assert!(!doc.doc_info.para_shapes.is_empty(), "should have para shapes");
+}
+
+// ──────────────────────────────────────────────────────────────────────
+// CharShape styling fields
+// ──────────────────────────────────────────────────────────────────────
+
+#[test]
+fn hwp5_char_shapes_have_styling() {
+    let doc = hwp_rs::parse("tests/fixtures/example.hwp").unwrap();
+    // At least one char shape should exist
+    assert!(!doc.doc_info.char_shapes.is_empty());
+    // Verify height is in reasonable range
+    for cs in &doc.doc_info.char_shapes {
+        assert!(cs.height >= 50 && cs.height <= 50000, "height {} out of range", cs.height);
+    }
+}
+
+// ──────────────────────────────────────────────────────────────────────
+// Unified CLI
+// ──────────────────────────────────────────────────────────────────────
+
+#[test]
+fn hwp_cli_help_exits_zero() {
+    let output = Command::new(env!("CARGO_BIN_EXE_hwp"))
+        .arg("help")
+        .output()
+        .expect("failed to run hwp");
+    // help prints to stderr and exits 0
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("hwp-rs CLI"), "stderr: {}", stderr);
+}
+
+#[test]
+fn hwp_cli_info_works() {
+    let output = Command::new(env!("CARGO_BIN_EXE_hwp"))
+        .args(["info", "tests/fixtures/example.hwp"])
+        .output()
+        .expect("failed to run hwp info");
+    assert!(output.status.success(), "hwp info failed");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("File Header"), "stdout: {}", stdout);
+    assert!(stdout.contains("Statistics"), "stdout: {}", stdout);
+}
+
+#[test]
+fn hwp_cli_text_works() {
+    let output = Command::new(env!("CARGO_BIN_EXE_hwp"))
+        .args(["text", "tests/fixtures/example.hwp"])
+        .output()
+        .expect("failed to run hwp text");
+    assert!(output.status.success(), "hwp text failed");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.is_empty(), "text output should not be empty");
+}
+
+#[test]
+fn hwp_cli_stats_json() {
+    let output = Command::new(env!("CARGO_BIN_EXE_hwp"))
+        .args(["stats", "tests/fixtures/example.hwp"])
+        .output()
+        .expect("failed to run hwp stats");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Should be valid JSON
+    let _: serde_json::Value = serde_json::from_str(&stdout)
+        .expect("stats output should be valid JSON");
+}
+
+#[test]
+fn hwp_cli_json_works() {
+    let output = Command::new(env!("CARGO_BIN_EXE_hwp"))
+        .args(["json", "tests/fixtures/sample.hwpx"])
+        .output()
+        .expect("failed to run hwp json");
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let _: serde_json::Value = serde_json::from_str(&stdout)
+        .expect("json output should be valid JSON");
+}

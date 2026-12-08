@@ -842,6 +842,16 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                             ));
                         }
                     }
+                    // Auto number: <hp:autoNum numType="..." number="...">
+                    b"autoNum" => {
+                        if let Some(ref mut para) = current_para {
+                            let num_type = attr_parse::<u8>(e, b"numType").unwrap_or(0);
+                            let number = attr_parse::<u16>(e, b"number").unwrap_or(0);
+                            para.controls.push(Control::AutoNumber(
+                                crate::model::control::AutoNumber { num_type, number },
+                            ));
+                        }
+                    }
                     // Equation: <hp:eqEdit>
                     b"eqEdit" => {
                         if let Some(ref mut para) = current_para {
