@@ -115,6 +115,12 @@ pub enum EditorControl {
         width: u32,
         height: u32,
     },
+    #[serde(rename = "comment")]
+    Comment {
+        author: String,
+        text: String,
+        date: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -393,6 +399,19 @@ fn convert_control(ctrl: &Control, di: &DocInfo) -> Option<EditorControl> {
                 text,
             })
         }
+        Control::Comment(comment) => {
+            let text = comment
+                .paragraphs
+                .iter()
+                .map(|p| p.text.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            Some(EditorControl::Comment {
+                author: comment.author.clone(),
+                text,
+                date: comment.date.clone(),
+            })
+        }
         _ => None,
     }
 }
@@ -620,6 +639,22 @@ fn rebuild_control(ec: &EditorControl) -> Option<Control> {
                     paragraphs,
                 },
             ))
+        }
+        EditorControl::Comment { author, text, date } => {
+            let paragraphs = if text.is_empty() {
+                vec![]
+            } else {
+                text.split('\n')
+                    .map(|line| {
+                        Paragraph { text: line.to_string(), ..Default::default() }
+                    })
+                    .collect()
+            };
+            Some(Control::Comment(crate::model::control::Comment {
+                author: author.clone(),
+                paragraphs,
+                date: date.clone(),
+            }))
         }
     }
 }

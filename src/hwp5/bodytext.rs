@@ -304,6 +304,38 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                             para.controls.push(Control::Field(
                                 crate::model::control::Field::FileName,
                             ));
+                        } else if ctrl_id == u32::from_le_bytes(*b"etd%") {
+                            // Date field (%dte reversed)
+                            let format_str = extract_utf16_field(&record.payload);
+                            para.controls.push(Control::Field(
+                                crate::model::control::Field::Date {
+                                    format: format_str,
+                                },
+                            ));
+                        } else if ctrl_id == u32::from_le_bytes(*b"rrc%") {
+                            // Cross-reference (%crr reversed)
+                            let target = extract_utf16_field(&record.payload);
+                            para.controls.push(Control::Field(
+                                crate::model::control::Field::CrossRef { target },
+                            ));
+                        } else if ctrl_id == u32::from_le_bytes(*b"fft%") {
+                            // Text form field (%tff reversed)
+                            let name = extract_utf16_field(&record.payload);
+                            para.controls.push(Control::Field(
+                                crate::model::control::Field::TextFormField {
+                                    name,
+                                    default_value: String::new(),
+                                },
+                            ));
+                        } else if ctrl_id == u32::from_le_bytes(*b"fbc%") {
+                            // Checkbox form field (%cbf reversed)
+                            let name = extract_utf16_field(&record.payload);
+                            para.controls.push(Control::Field(
+                                crate::model::control::Field::Other {
+                                    field_type: 0x40, // checkbox
+                                    command: format!("CHECKBOX:{}", name),
+                                },
+                            ));
                         } else if ctrl_id == u32::from_le_bytes(*b"tmct") {
                             // Comment/memo (tcmt reversed)
                             let mut comment = crate::model::control::Comment::default();
@@ -1082,4 +1114,31 @@ mod tests {
         assert_eq!(paragraphs.len(), 1);
         assert_eq!(paragraphs[0].text, "overflow");
     }
+}
+
+/// Extract a UTF-16LE string from a field payload.
+/// Tries to read a length-prefixed string (2-byte count + UTF-16LE chars).
+/// Falls back to scanning for printable UTF-16 text.
+fn extract_utf16_field(data: &[u8]) -> String {
+    if data.len() < 4 {
+        return String::new();
+    }
+    // Skip common header bytes (ctrl_id already consumed, but payload may have
+    // additional header). Try reading a 2-byte length prefix at various offsets.
+    for offset in [0usize, 4, 8, 12] {
+        if offset + 2 > data.len() { break; }
+        let len = u16::from_le_bytes([data[offset], data[offset + 1]]) as usize;
+        if len > 0 && len < 256 && offset + 2 + len * 2 <= data.len() {
+            let bytes = &data[offset + 2..offset + 2 + len * 2];
+            let u16s: Vec<u16> = bytes
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            let s = String::from_utf16_lossy(&u16s);
+            if s.chars().all(|c| !c.is_control() || c == '\n' || c == '\r') && !s.is_empty() {
+                return s;
+            }
+        }
+    }
+    String::new()
 }

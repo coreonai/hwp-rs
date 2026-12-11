@@ -118,6 +118,23 @@ fn render_paragraph(
                         let p = Paragraph::new().add_hyperlink(link);
                         return docx.add_paragraph(p);
                     }
+                    crate::model::control::Field::TextFormField { name, default_value } => {
+                        let display = if default_value.is_empty() {
+                            format!("[Form: {}]", name)
+                        } else {
+                            format!("[Form: {} = {}]", name, default_value)
+                        };
+                        let p = Paragraph::new().add_run(
+                            Run::new().add_text(&display).italic().color("666666"),
+                        );
+                        return docx.add_paragraph(p);
+                    }
+                    crate::model::control::Field::Date { format } => {
+                        let p = Paragraph::new().add_run(
+                            Run::new().add_text(format!("[Date: {}]", format)).italic().color("666666"),
+                        );
+                        return docx.add_paragraph(p);
+                    }
                     _ => {}
                 }
             }
@@ -184,7 +201,21 @@ fn render_paragraph(
         None
     };
 
-    let mut run = Run::new().add_text(text.as_str()).size(font_size).color(&text_color);
+    // Prepend bullet/numbering prefix
+    let display_text = if let Some(ps) = doc_info.para_shapes.get(para.para_shape_id as usize) {
+        match ps.heading_type {
+            2 => format!("{}. {}", ps.heading_level + 1, text),
+            3 => {
+                let bullet_char = hwp.doc_info.bullets.first().map(|b| b.char).unwrap_or('•');
+                format!("{} {}", bullet_char, text)
+            }
+            _ => text.to_string(),
+        }
+    } else {
+        text.to_string()
+    };
+
+    let mut run = Run::new().add_text(&display_text).size(font_size).color(&text_color);
     if is_bold {
         run = run.bold();
     }

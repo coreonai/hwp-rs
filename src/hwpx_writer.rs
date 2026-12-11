@@ -621,6 +621,18 @@ fn write_paragraph<W: Write>(
             Control::Table(table) => write_table(xw, table, di)?,
             Control::Picture(shape) => write_picture(xw, shape)?,
             Control::Equation(eq) => write_equation(xw, eq)?,
+            Control::Field(field) => write_field(xw, field)?,
+            Control::FootnoteEndnote(fne) => write_footnote(xw, fne, di)?,
+            Control::AutoNumber(an) => write_autonumber(xw, an)?,
+            Control::Comment(comment) => write_comment(xw, comment)?,
+            Control::Bookmark(bm) => write_bookmark(xw, bm)?,
+            Control::PageBreak => {
+                xw.write_event(Event::Empty(BytesStart::new("hp:colBreak")))?;
+            }
+            Control::ColumnBreak => {
+                xw.write_event(Event::Empty(BytesStart::new("hp:colBreak")))?;
+            }
+            Control::ShapeObject(shape) => write_picture(xw, shape)?,
             _ => {}
         }
     }
@@ -827,5 +839,118 @@ fn write_equation<W: Write>(
 
     xw.write_event(Event::End(BytesEnd::new("hp:equation")))?;
     xw.write_event(Event::End(BytesEnd::new("hp:run")))?;
+    Ok(())
+}
+
+fn write_field<W: Write>(
+    xw: &mut Writer<W>,
+    field: &crate::model::control::Field,
+) -> crate::Result<()> {
+    use crate::model::control::Field;
+    match field {
+        Field::Hyperlink { url, text: _ } => {
+            // Write hyperlink as field markers — the display text is already
+            // in the paragraph's text runs, so we only emit the field markers.
+            let mut el = BytesStart::new("hp:fieldBegin");
+            el.push_attribute(("fieldType", "HYPERLINK"));
+            el.push_attribute(("command", url.as_str()));
+            xw.write_event(Event::Empty(el))?;
+            xw.write_event(Event::Empty(BytesStart::new("hp:fieldEnd")))?;
+        }
+        Field::PageNumber => {
+            let mut el = BytesStart::new("hp:fieldBegin");
+            el.push_attribute(("fieldType", "PAGENUMBER"));
+            xw.write_event(Event::Empty(el))?;
+            xw.write_event(Event::Empty(BytesStart::new("hp:fieldEnd")))?;
+        }
+        Field::PageCount => {
+            let mut el = BytesStart::new("hp:fieldBegin");
+            el.push_attribute(("fieldType", "PAGECOUNT"));
+            xw.write_event(Event::Empty(el))?;
+            xw.write_event(Event::Empty(BytesStart::new("hp:fieldEnd")))?;
+        }
+        Field::Date { format } => {
+            let mut el = BytesStart::new("hp:fieldBegin");
+            el.push_attribute(("fieldType", "DATE"));
+            el.push_attribute(("command", format.as_str()));
+            xw.write_event(Event::Empty(el))?;
+            xw.write_event(Event::Empty(BytesStart::new("hp:fieldEnd")))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn write_footnote<W: Write>(
+    xw: &mut Writer<W>,
+    fne: &crate::model::control::FootnoteEndnote,
+    _di: &DocInfo,
+) -> crate::Result<()> {
+    let tag = if fne.is_endnote { "hp:endNote" } else { "hp:footNote" };
+    let mut el = BytesStart::new(tag);
+    el.push_attribute(("number", &*fne.number.to_string()));
+    xw.write_event(Event::Start(el))?;
+
+    // Write footnote paragraphs inside a subList
+    xw.write_event(Event::Start(BytesStart::new("hp:subList")))?;
+    for para in &fne.paragraphs {
+        // Simple paragraph inside footnote (no secPr)
+        xw.write_event(Event::Start(BytesStart::new("hp:p")))?;
+        xw.write_event(Event::Start(BytesStart::new("hp:run")))?;
+        xw.write_event(Event::Start(BytesStart::new("hp:t")))?;
+        xw.write_event(Event::Text(BytesText::new(&para.text)))?;
+        xw.write_event(Event::End(BytesEnd::new("hp:t")))?;
+        xw.write_event(Event::End(BytesEnd::new("hp:run")))?;
+        xw.write_event(Event::End(BytesEnd::new("hp:p")))?;
+    }
+    xw.write_event(Event::End(BytesEnd::new("hp:subList")))?;
+
+    xw.write_event(Event::End(BytesEnd::new(tag)))?;
+    Ok(())
+}
+
+fn write_autonumber<W: Write>(
+    xw: &mut Writer<W>,
+    an: &crate::model::control::AutoNumber,
+) -> crate::Result<()> {
+    let mut el = BytesStart::new("hp:autoNum");
+    el.push_attribute(("numType", &*an.num_type.to_string()));
+    el.push_attribute(("number", &*an.number.to_string()));
+    xw.write_event(Event::Empty(el))?;
+    Ok(())
+}
+
+fn write_comment<W: Write>(
+    xw: &mut Writer<W>,
+    comment: &crate::model::control::Comment,
+) -> crate::Result<()> {
+    let mut el = BytesStart::new("hp:tcmt");
+    if !comment.author.is_empty() {
+        el.push_attribute(("author", comment.author.as_str()));
+    }
+    if !comment.date.is_empty() {
+        el.push_attribute(("date", comment.date.as_str()));
+    }
+    if comment.paragraphs.is_empty() {
+        xw.write_event(Event::Empty(el))?;
+    } else {
+        xw.write_event(Event::Start(el))?;
+        for para in &comment.paragraphs {
+            xw.write_event(Event::Start(BytesStart::new("hp:t")))?;
+            xw.write_event(Event::Text(BytesText::new(&para.text)))?;
+            xw.write_event(Event::End(BytesEnd::new("hp:t")))?;
+        }
+        xw.write_event(Event::End(BytesEnd::new("hp:tcmt")))?;
+    }
+    Ok(())
+}
+
+fn write_bookmark<W: Write>(
+    xw: &mut Writer<W>,
+    bm: &crate::model::control::Bookmark,
+) -> crate::Result<()> {
+    let mut el = BytesStart::new("hp:bookmark");
+    el.push_attribute(("name", bm.name.as_str()));
+    xw.write_event(Event::Empty(el))?;
     Ok(())
 }

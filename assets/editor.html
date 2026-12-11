@@ -243,6 +243,31 @@
       margin-right: 4px;
     }
 
+    .hwp-comment-badge {
+      cursor: pointer;
+      background: #fff3cd;
+      border: 1px solid #ffc107;
+      border-radius: 3px;
+      padding: 0 3px;
+      font-size: 0.85em;
+      vertical-align: super;
+      margin: 0 2px;
+    }
+    .hwp-comment-badge:hover {
+      background: #ffeeba;
+    }
+    .hwp-comment-popup {
+      background: #fff3cd;
+      border: 1px solid #ffc107;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 0.9em;
+      max-width: 300px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+      z-index: 1000;
+      line-height: 1.4;
+    }
+
     /* ── Virtual scroll placeholder ── */
     .hwp-page-placeholder {
       background: #fff;
@@ -1250,6 +1275,30 @@
             div.appendChild(ref);
             break;
           }
+          case 'comment': {
+            const badge = document.createElement('span');
+            badge.className = 'hwp-comment-badge';
+            badge.textContent = '\uD83D\uDCAC'; // speech bubble emoji
+            const authorLabel = ctrl.author ? ctrl.author : '익명';
+            badge.title = `[주석 - ${authorLabel}] ${ctrl.text || ''}`;
+            badge.dataset.type = 'comment';
+            badge.dataset.author = ctrl.author || '';
+            badge.dataset.commentText = ctrl.text || '';
+            badge.dataset.date = ctrl.date || '';
+            badge.addEventListener('click', function() {
+              const popup = document.createElement('div');
+              popup.className = 'hwp-comment-popup';
+              popup.innerHTML = `<strong>${authorLabel}</strong>${ctrl.date ? ' (' + ctrl.date + ')' : ''}<br>${ctrl.text || '<em>빈 주석</em>'}`;
+              popup.style.position = 'absolute';
+              popup.style.left = badge.offsetLeft + 'px';
+              popup.style.top = (badge.offsetTop + 20) + 'px';
+              badge.parentElement.style.position = 'relative';
+              badge.parentElement.appendChild(popup);
+              setTimeout(() => popup.remove(), 5000);
+            });
+            div.appendChild(badge);
+            break;
+          }
         }
       }
 
@@ -1579,6 +1628,13 @@
             is_endnote: child.dataset.isEndnote === 'true',
             number: parseInt(child.dataset.number || '0'),
             text: child.dataset.fnText || '',
+          });
+        } else if (child.classList && child.classList.contains('hwp-comment-badge')) {
+          controls.push({
+            type: 'comment',
+            author: child.dataset.author || '',
+            text: child.dataset.commentText || '',
+            date: child.dataset.date || '',
           });
         } else if (child.classList && child.classList.contains('hwp-footnotes-area')) {
           // Skip footnotes area during serialization (content is in the refs)

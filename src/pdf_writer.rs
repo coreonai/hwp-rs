@@ -687,7 +687,41 @@ fn render_paragraph(state: &mut PdfState, para: &Paragraph, hwp: &HwpDocument) {
         }
     }
 
-    state.write_styled_text(text, font_size, &style);
+    // Prepend bullet or numbering prefix based on ParaShape heading_type
+    let mut display_text = text.to_string();
+    if let Some(ps) = hwp.doc_info.para_shapes.get(para.para_shape_id as usize) {
+        match ps.heading_type {
+            2 => {
+                // Numbered list — use numbering definition if available
+                let level = ps.heading_level as usize;
+                let prefix = if let Some(num_def) = hwp.doc_info.numberings.first() {
+                    if let Some(nl) = num_def.levels.get(level) {
+                        // number_type: 0=digit, 1=circle, 2=roman, 3=alpha
+                        if !nl.format.is_empty() {
+                            nl.format.clone()
+                        } else {
+                            format!("{}.", level + 1)
+                        }
+                    } else {
+                        format!("{}.", level + 1)
+                    }
+                } else {
+                    format!("{}.", level + 1)
+                };
+                display_text = format!("{} {}", prefix, text);
+            }
+            3 => {
+                // Bullet list
+                let bullet_char = hwp.doc_info.bullets.first()
+                    .map(|b| b.char)
+                    .unwrap_or('•');
+                display_text = format!("{} {}", bullet_char, text);
+            }
+            _ => {}
+        }
+    }
+
+    state.write_styled_text(&display_text, font_size, &style);
 }
 
 /// Detect heading level inline (for PDF bookmark tracking).
