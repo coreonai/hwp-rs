@@ -3,7 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>HWP Editor</title>
+  <title>HWP 뷰어 — 한글 문서 온라인 뷰어</title>
+  <meta name="description" content="HWP/HWPX 한글 문서를 브라우저에서 바로 열어보세요. 설치 없이 드래그앤드롭으로 문서를 렌더링합니다.">
+  <meta property="og:title" content="HWP 뷰어 — 한글 문서 온라인 뷰어">
+  <meta property="og:description" content="HWP/HWPX 한글 문서를 브라우저에서 바로 열어보세요. WASM 기반으로 서버 전송 없이 로컬에서 처리합니다.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://hwp.coreon.build">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📄</text></svg>">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+  <noscript><style>#drop-zone,#toolbar,#pages{display:none}</style><p style="padding:40px;text-align:center;font-size:18px;">이 뷰어는 JavaScript가 필요합니다. 브라우저 설정에서 JavaScript를 활성화해 주세요.</p></noscript>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body {
@@ -527,6 +537,108 @@
     }
     /* Find highlight current */
     mark.find-current { background: #ff9800 !important; }
+
+    /* ── Drop zone ── */
+    #drop-zone {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      min-height: 80vh; padding: 40px;
+      text-align: center; color: #555;
+    }
+    #drop-zone.drag-over .drop-area { border-color: #2563eb; background: #eff6ff; }
+    .drop-area {
+      border: 3px dashed #ccc; border-radius: 16px;
+      padding: 60px 40px; max-width: 520px; width: 100%;
+      transition: border-color 0.2s, background 0.2s;
+      cursor: pointer;
+    }
+    .drop-area:hover { border-color: #93c5fd; background: #f8faff; }
+    .drop-icon { font-size: 64px; margin-bottom: 16px; }
+    .drop-title { font-size: 22px; font-weight: 700; margin-bottom: 8px; color: #333; }
+    .drop-desc { font-size: 14px; color: #888; margin-bottom: 20px; line-height: 1.5; }
+    .drop-btn {
+      display: inline-block; padding: 12px 32px;
+      background: #2563eb; color: #fff; border: none; border-radius: 8px;
+      font-size: 15px; font-weight: 600; cursor: pointer;
+    }
+    .drop-btn:hover { background: #1d4ed8; }
+    .drop-formats { margin-top: 16px; font-size: 12px; color: #aaa; }
+    #drop-zone .drop-error { color: #dc2626; margin-top: 12px; font-size: 13px; }
+    .drop-loading { display: none; margin-top: 16px; }
+    .drop-loading.visible { display: block; }
+    .drop-spinner {
+      width: 32px; height: 32px; margin: 0 auto 8px;
+      border: 3px solid #e0e0e0; border-top-color: #2563eb;
+      border-radius: 50%; animation: spin 0.7s linear infinite;
+    }
+
+    /* ── Export dropdown ── */
+    .export-menu-wrap { position: relative; display: inline-block; }
+    #export-dropdown {
+      display: none; position: absolute; top: 100%; right: 0; z-index: 300;
+      background: #fff; border: 1px solid #d0d0d0; border-radius: 6px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15); min-width: 180px; padding: 4px 0;
+    }
+    #export-dropdown.visible { display: block; }
+    .export-item {
+      padding: 8px 16px; cursor: pointer; font-size: 13px; color: #333;
+      white-space: nowrap;
+    }
+    .export-item:hover { background: #f0f0f0; }
+
+    /* ── Modal ── */
+    .hwp-modal-overlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+      display: flex; align-items: center; justify-content: center; z-index: 500;
+    }
+    .hwp-modal {
+      background: #fff; border-radius: 12px; padding: 24px;
+      max-width: 600px; width: 90%; max-height: 80vh; overflow-y: auto;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+    }
+    .hwp-modal h3 { margin: 0 0 16px; font-size: 18px; }
+    .hwp-modal-close {
+      float: right; border: none; background: none; font-size: 20px;
+      cursor: pointer; color: #888; line-height: 1;
+    }
+    .hwp-modal-close:hover { color: #333; }
+    .hwp-modal pre {
+      background: #f5f5f5; padding: 12px; border-radius: 6px;
+      font-size: 13px; overflow-x: auto; white-space: pre-wrap; word-break: break-all;
+    }
+    .hwp-modal table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .hwp-modal td, .hwp-modal th {
+      padding: 8px 12px; border-bottom: 1px solid #eee; text-align: left;
+    }
+    .hwp-modal th { font-weight: 600; color: #555; width: 40%; }
+
+    /* ── KaTeX equation block ── */
+    .hwp-equation-rendered { display: inline-block; padding: 2px 4px; }
+    .hwp-equation-rendered .katex { font-size: 1.1em; }
+
+    /* ── Responsive ── */
+    @media (max-width: 900px) {
+      .hwp-page { width: 100% !important; min-height: auto !important; }
+      #toolbar { padding: 4px 8px; gap: 4px; }
+      .tb-sep { display: none; }
+      .tb-btn { padding: 4px 5px; font-size: 12px; min-width: 24px; }
+      .tb-select { font-size: 11px; padding: 2px 4px; }
+      #ruler-row, #ruler-v-wrap { display: none; }
+      #pages-wrapper { width: 100%; }
+      #content-row { display: block; }
+      .drop-area { padding: 40px 20px; }
+      .drop-icon { font-size: 48px; }
+      .drop-title { font-size: 18px; }
+    }
+    @media (max-width: 480px) {
+      #sel-fontsize, #sel-heading, #btn-align-left, #btn-align-center,
+      #btn-align-right, #btn-align-justify { display: none; }
+      .hwp-modal { padding: 16px; width: 95%; }
+    }
+
+    /* ── Server-only elements hidden in WASM mode ── */
+    body.wasm-mode #save-btn,
+    body.wasm-mode #pdf-btn,
+    body.wasm-mode .ai-menu-wrap { display: none !important; }
   </style>
 </head>
 <body>
@@ -584,6 +696,16 @@
     <button class="tb-btn" id="btn-find" title="Find / Replace (Ctrl+F)" style="font-size:12px;">&#128269;</button>
     <button class="tb-btn" id="btn-print" title="Print (Ctrl+P)" style="font-size:12px;">&#128424;</button>
     <button id="pdf-btn" class="tb-btn" title="PDF 내보내기" style="font-size:12px;">PDF</button>
+    <div class="export-menu-wrap">
+      <button class="tb-btn" id="export-btn" title="내보내기" style="font-size:12px;">내보내기 ▾</button>
+      <div id="export-dropdown">
+        <div class="export-item" id="export-txt">텍스트 (.txt) 다운로드</div>
+        <div class="export-item" id="export-json">JSON (.json) 다운로드</div>
+        <div class="export-item" id="export-stats">문서 통계</div>
+        <div class="export-item" id="export-toc">목차 (TOC)</div>
+      </div>
+    </div>
+    <button class="tb-btn" id="btn-open-file" title="파일 열기" style="font-size:12px;">📂 열기</button>
     <div class="ai-menu-wrap">
       <button id="ai-btn">AI</button>
       <div id="ai-dropdown">
@@ -655,6 +777,23 @@
     <div id="ai-panel-footer">
       <button class="ai-footer-btn" id="ai-copy-btn" disabled>복사</button>
       <button class="ai-footer-btn primary" id="ai-insert-btn" disabled>문서에 삽입</button>
+    </div>
+  </div>
+
+  <!-- Drop zone (initial screen for WASM mode) -->
+  <div id="drop-zone">
+    <div class="drop-area" id="drop-area">
+      <div class="drop-icon">📄</div>
+      <div class="drop-title">HWP 문서를 열어보세요</div>
+      <div class="drop-desc">한글 문서 파일(.hwp, .hwpx)을 여기에 드래그하거나<br>아래 버튼을 클릭하여 파일을 선택하세요.</div>
+      <button class="drop-btn" id="drop-btn">파일 선택</button>
+      <input type="file" id="file-input" accept=".hwp,.hwpx" style="display:none">
+      <div class="drop-formats">지원 형식: HWP (한글 97~), HWPX (한글 2014~) · 서버 전송 없이 브라우저에서 처리</div>
+      <div class="drop-error" id="drop-error"></div>
+      <div class="drop-loading" id="drop-loading">
+        <div class="drop-spinner"></div>
+        <div>문서를 분석하고 있습니다...</div>
+      </div>
     </div>
   </div>
 
@@ -927,33 +1066,205 @@
       }
     }
 
-    // ── Init ──
+    // ── WASM module state ──
+    let wasmReady = false;
+    let wasmModule = null;
+    let currentFileBytes = null; // raw Uint8Array for export functions
+
+    // ── Init: WASM-based file loading ──
     async function init() {
       const status = document.getElementById('status');
+      document.body.classList.add('wasm-mode');
+
+      // Try loading WASM module
       try {
-        const res = await fetch('/api/document');
-        editorDoc = await res.json();
-        buildSectionTabs(editorDoc);
-        renderDocument(editorDoc);
-        undoStack = []; redoStack = []; updateUndoRedoBtns();
-        // Update margins from page_def and init rulers
-        const pd2 = editorDoc.page_def;
-        margins.left   = pd2.margin_left   * HWP_UNIT_TO_MM;
-        margins.right  = pd2.margin_right  * HWP_UNIT_TO_MM;
-        margins.top    = pd2.margin_top    * HWP_UNIT_TO_MM;
-        margins.bottom = pd2.margin_bottom * HWP_UNIT_TO_MM;
-        requestAnimationFrame(() => initRulers());
-        status.textContent = 'Ready';
-        document.getElementById('save-btn').disabled = false;
-        if (editorDoc.title) {
-          document.getElementById('doc-title').textContent = editorDoc.title;
-          document.title = editorDoc.title + ' — HWP Editor';
-        }
+        const { default: wasmInit, parse_hwp_to_editor_doc, parse_hwp_bytes, extract_text, get_stats, generate_toc } = await import('./pkg/hwp_rs.js');
+        await wasmInit();
+        wasmModule = { parse_hwp_to_editor_doc, parse_hwp_bytes, extract_text, get_stats, generate_toc };
+        wasmReady = true;
+        status.textContent = 'HWP 파일을 열어주세요';
       } catch (e) {
-        status.textContent = 'Failed to load';
+        console.warn('WASM load failed, trying server mode:', e);
+        // Fallback: try server API
+        try {
+          const res = await fetch('/api/document');
+          if (res.ok) {
+            document.body.classList.remove('wasm-mode');
+            const doc = await res.json();
+            loadEditorDoc(doc);
+            document.getElementById('save-btn').disabled = false;
+            return;
+          }
+        } catch (_) {}
+        status.textContent = 'WASM 로드 실패';
         status.className = 'error';
-        console.error(e);
+        return;
       }
+
+      // Show drop zone
+      document.getElementById('drop-zone').style.display = 'flex';
+      document.getElementById('toolbar').style.display = 'none';
+      setupDropZone();
+    }
+
+    function loadEditorDoc(doc) {
+      editorDoc = doc;
+      buildSectionTabs(editorDoc);
+      renderDocument(editorDoc);
+      renderAllEquations();
+      undoStack = []; redoStack = []; updateUndoRedoBtns();
+      const pd2 = editorDoc.page_def;
+      margins.left   = pd2.margin_left   * HWP_UNIT_TO_MM;
+      margins.right  = pd2.margin_right  * HWP_UNIT_TO_MM;
+      margins.top    = pd2.margin_top    * HWP_UNIT_TO_MM;
+      margins.bottom = pd2.margin_bottom * HWP_UNIT_TO_MM;
+      requestAnimationFrame(() => initRulers());
+      document.getElementById('status').textContent = 'Ready';
+      document.getElementById('status').className = '';
+      if (editorDoc.title) {
+        document.getElementById('doc-title').textContent = editorDoc.title;
+        document.title = editorDoc.title + ' — HWP 뷰어';
+      }
+    }
+
+    function setupDropZone() {
+      const dropZone = document.getElementById('drop-zone');
+      const dropArea = document.getElementById('drop-area');
+      const dropBtn = document.getElementById('drop-btn');
+      const fileInput = document.getElementById('file-input');
+      const dropError = document.getElementById('drop-error');
+      const dropLoading = document.getElementById('drop-loading');
+
+      dropBtn.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', () => {
+        if (fileInput.files.length > 0) handleFile(fileInput.files[0]);
+      });
+
+      // Toolbar open button
+      const btnOpen = document.getElementById('btn-open-file');
+      if (btnOpen) {
+        btnOpen.addEventListener('click', () => fileInput.click());
+      }
+
+      dropArea.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        dropZone.classList.add('drag-over');
+      });
+      dropArea.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+      dropArea.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('drag-over');
+        const files = e.dataTransfer.files;
+        if (files.length > 0) handleFile(files[0]);
+      });
+
+      // Also allow dropping on pages area after a document is loaded
+      document.addEventListener('dragover', (e) => {
+        if (!wasmReady) return;
+        const files = e.dataTransfer.types;
+        if (files.includes('Files')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      });
+      document.addEventListener('drop', (e) => {
+        if (!wasmReady) return;
+        const files = e.dataTransfer.files;
+        if (!files || files.length === 0) return;
+        const f = files[0];
+        const name = f.name.toLowerCase();
+        if (name.endsWith('.hwp') || name.endsWith('.hwpx')) {
+          e.preventDefault();
+          handleFile(f);
+        }
+      });
+
+      async function handleFile(file) {
+        const name = file.name.toLowerCase();
+        if (!name.endsWith('.hwp') && !name.endsWith('.hwpx')) {
+          dropError.textContent = 'HWP 또는 HWPX 파일만 지원합니다.';
+          return;
+        }
+        dropError.textContent = '';
+        dropLoading.classList.add('visible');
+
+        try {
+          const buf = await file.arrayBuffer();
+          const bytes = new Uint8Array(buf);
+          currentFileBytes = bytes;
+          const json = wasmModule.parse_hwp_to_editor_doc(bytes, file.name);
+          const doc = JSON.parse(json);
+
+          // Hide drop zone, show editor
+          dropZone.style.display = 'none';
+          document.getElementById('toolbar').style.display = 'flex';
+
+          loadEditorDoc(doc);
+        } catch (e) {
+          dropError.textContent = '문서 파싱 실패: ' + e;
+          console.error(e);
+        } finally {
+          dropLoading.classList.remove('visible');
+        }
+      }
+    }
+
+    // ── KaTeX equation rendering ──
+    function renderAllEquations() {
+      if (typeof katex === 'undefined') return;
+      document.querySelectorAll('.hwp-equation').forEach(el => {
+        renderEquation(el);
+      });
+    }
+
+    function renderEquation(el) {
+      if (typeof katex === 'undefined' || el.classList.contains('hwp-equation-rendered')) return;
+      const script = el.textContent.trim();
+      if (!script) return;
+      try {
+        const latex = hwpEquationToLatex(script);
+        const rendered = document.createElement('span');
+        rendered.className = 'hwp-equation-rendered';
+        katex.render(latex, rendered, { throwOnError: false, displayMode: false });
+        el.textContent = '';
+        el.appendChild(rendered);
+        el.classList.add('hwp-equation-rendered');
+        el.title = script; // keep original as tooltip
+      } catch (_) {
+        // Keep original text on failure
+      }
+    }
+
+    function hwpEquationToLatex(script) {
+      // Basic HWP equation script → LaTeX conversion
+      let s = script;
+      s = s.replace(/over/g, '\\frac');
+      s = s.replace(/sqrt\{([^}]+)\}/g, '\\sqrt{$1}');
+      s = s.replace(/sqrt/g, '\\sqrt');
+      s = s.replace(/sum/g, '\\sum');
+      s = s.replace(/int/g, '\\int');
+      s = s.replace(/inf/g, '\\infty');
+      s = s.replace(/alpha/g, '\\alpha');
+      s = s.replace(/beta/g, '\\beta');
+      s = s.replace(/gamma/g, '\\gamma');
+      s = s.replace(/delta/g, '\\delta');
+      s = s.replace(/theta/g, '\\theta');
+      s = s.replace(/lambda/g, '\\lambda');
+      s = s.replace(/sigma/g, '\\sigma');
+      s = s.replace(/pi/g, '\\pi');
+      s = s.replace(/times/g, '\\times');
+      s = s.replace(/div/g, '\\div');
+      s = s.replace(/pm/g, '\\pm');
+      s = s.replace(/leq/g, '\\leq');
+      s = s.replace(/geq/g, '\\geq');
+      s = s.replace(/neq/g, '\\neq');
+      s = s.replace(/cdot/g, '\\cdot');
+      s = s.replace(/LEFT/gi, '\\left');
+      s = s.replace(/RIGHT/gi, '\\right');
+      s = s.replace(/\^/g, '^');
+      s = s.replace(/_/g, '_');
+      return s;
     }
 
     // ── Section tabs ──
@@ -2686,6 +2997,102 @@
     document.getElementById('btn-print').addEventListener('click', () => {
       window.print();
     });
+
+    // ── Export dropdown ──
+    (function setupExport() {
+      const btn = document.getElementById('export-btn');
+      const dropdown = document.getElementById('export-dropdown');
+      if (!btn || !dropdown) return;
+
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        dropdown.classList.toggle('visible');
+      });
+      document.addEventListener('click', () => dropdown.classList.remove('visible'));
+
+      function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = filename; a.click();
+        URL.revokeObjectURL(url);
+      }
+
+      function getDocName() {
+        return (document.getElementById('doc-title').textContent || 'document').replace(/\s+/g, '_');
+      }
+
+      function showModal(title, content) {
+        const overlay = document.createElement('div');
+        overlay.className = 'hwp-modal-overlay';
+        overlay.innerHTML = `<div class="hwp-modal"><button class="hwp-modal-close">&times;</button><h3>${title}</h3><div class="hwp-modal-content">${content}</div></div>`;
+        overlay.querySelector('.hwp-modal-close').onclick = () => overlay.remove();
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+        document.body.appendChild(overlay);
+      }
+
+      document.getElementById('export-txt').addEventListener('click', () => {
+        dropdown.classList.remove('visible');
+        if (!currentFileBytes || !wasmModule) return;
+        try {
+          const text = wasmModule.extract_text(currentFileBytes);
+          downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), getDocName() + '.txt');
+        } catch (e) { alert('텍스트 추출 실패: ' + e); }
+      });
+
+      document.getElementById('export-json').addEventListener('click', () => {
+        dropdown.classList.remove('visible');
+        if (!currentFileBytes || !wasmModule) return;
+        try {
+          const json = wasmModule.parse_hwp_bytes(currentFileBytes);
+          const pretty = JSON.stringify(JSON.parse(json), null, 2);
+          downloadBlob(new Blob([pretty], { type: 'application/json;charset=utf-8' }), getDocName() + '.json');
+        } catch (e) { alert('JSON 변환 실패: ' + e); }
+      });
+
+      document.getElementById('export-stats').addEventListener('click', () => {
+        dropdown.classList.remove('visible');
+        if (!currentFileBytes || !wasmModule) return;
+        try {
+          const json = wasmModule.get_stats(currentFileBytes);
+          const stats = JSON.parse(json);
+          let html = '<table>';
+          const labels = {
+            total_paragraphs: '문단 수', total_characters: '글자 수',
+            total_words: '단어 수', total_tables: '표 수',
+            total_images: '이미지 수', total_sections: '구역 수',
+            total_pages: '페이지 수', total_equations: '수식 수',
+            total_footnotes: '각주 수',
+          };
+          for (const [k, v] of Object.entries(stats)) {
+            const label = labels[k] || k;
+            html += `<tr><th>${label}</th><td>${typeof v === 'number' ? v.toLocaleString() : v}</td></tr>`;
+          }
+          html += '</table>';
+          showModal('문서 통계', html);
+        } catch (e) { alert('통계 생성 실패: ' + e); }
+      });
+
+      document.getElementById('export-toc').addEventListener('click', () => {
+        dropdown.classList.remove('visible');
+        if (!currentFileBytes || !wasmModule) return;
+        try {
+          const json = wasmModule.generate_toc(currentFileBytes);
+          const toc = JSON.parse(json);
+          if (!toc || toc.length === 0) {
+            showModal('목차', '<p style="color:#888">목차 항목이 없습니다.</p>');
+            return;
+          }
+          let html = '<ul style="list-style:none;padding:0;">';
+          for (const item of toc) {
+            const indent = (item.level || 0) * 20;
+            const size = Math.max(13, 18 - (item.level || 0) * 2);
+            html += `<li style="padding:4px 0 4px ${indent}px;font-size:${size}px;">${item.title || ''}</li>`;
+          }
+          html += '</ul>';
+          showModal('목차 (Table of Contents)', html);
+        } catch (e) { alert('TOC 생성 실패: ' + e); }
+      });
+    })();
 
     // ── Start ──
     init();
