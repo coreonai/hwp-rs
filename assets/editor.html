@@ -699,6 +699,7 @@
     <div class="export-menu-wrap">
       <button class="tb-btn" id="export-btn" title="내보내기" style="font-size:12px;">내보내기 ▾</button>
       <div id="export-dropdown">
+        <div class="export-item" id="export-hwpx">HWPX (.hwpx) 다운로드</div>
         <div class="export-item" id="export-txt">텍스트 (.txt) 다운로드</div>
         <div class="export-item" id="export-json">JSON (.json) 다운로드</div>
         <div class="export-item" id="export-stats">문서 통계</div>
@@ -1078,9 +1079,9 @@
 
       // Try loading WASM module
       try {
-        const { default: wasmInit, parse_hwp_to_editor_doc, parse_hwp_bytes, extract_text, get_stats, generate_toc } = await import('./pkg/hwp_rs.js');
+        const { default: wasmInit, parse_hwp_to_editor_doc, parse_hwp_bytes, extract_text, get_stats, generate_toc, export_hwpx } = await import('./pkg/hwp_rs.js');
         await wasmInit();
-        wasmModule = { parse_hwp_to_editor_doc, parse_hwp_bytes, extract_text, get_stats, generate_toc };
+        wasmModule = { parse_hwp_to_editor_doc, parse_hwp_bytes, extract_text, get_stats, generate_toc, export_hwpx };
         wasmReady = true;
         status.textContent = 'HWP 파일을 열어주세요';
       } catch (e) {
@@ -3029,6 +3030,15 @@
         overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
         document.body.appendChild(overlay);
       }
+
+      document.getElementById('export-hwpx').addEventListener('click', () => {
+        dropdown.classList.remove('visible');
+        if (!currentFileBytes || !wasmModule) return;
+        try {
+          const bytes = wasmModule.export_hwpx(currentFileBytes);
+          downloadBlob(new Blob([bytes], { type: 'application/hwp+zip' }), getDocName() + '.hwpx');
+        } catch (e) { alert('HWPX 변환 실패: ' + e); }
+      });
 
       document.getElementById('export-txt').addEventListener('click', () => {
         dropdown.classList.remove('visible');

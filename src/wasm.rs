@@ -83,3 +83,13 @@ pub fn parse_hwp_to_editor_doc(data: &[u8], title: &str) -> Result<String, JsVal
     let editor_doc = crate::editor_doc::hwp_doc_to_editor_doc(&doc, title);
     serde_json::to_string(&editor_doc).map_err(|e| JsValue::from_str(&e.to_string()))
 }
+
+/// Convert an HWP/HWPX document to HWPX format and return the ZIP bytes.
+#[wasm_bindgen]
+pub fn export_hwpx(data: &[u8]) -> Result<Vec<u8>, JsValue> {
+    let doc = parse_doc(data)?;
+    let mut buf = std::io::Cursor::new(Vec::new());
+    crate::hwpx_writer::write_hwpx(&doc, &mut buf)
+        .map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(buf.into_inner())
+}
