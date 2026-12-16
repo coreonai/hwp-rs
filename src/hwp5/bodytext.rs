@@ -116,6 +116,7 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
                         // Pop completed table and merge into host paragraph
                         let mut tbs = table_stack.pop().unwrap();
                         tbs.table.caption = std::mem::take(&mut caption_paragraphs);
+                        tbs.table.compute_col_widths();
                         let mut host = table_host_para.take().unwrap_or_default();
                         host.controls.push(Control::Table(tbs.table));
                         paragraphs.push(host);
@@ -504,6 +505,7 @@ fn parse_section_records(records: &[Record]) -> Result<Section> {
     // Flush remaining tables
     while let Some(mut tbs) = table_stack.pop() {
         tbs.table.caption = std::mem::take(&mut caption_paragraphs);
+        tbs.table.compute_col_widths();
         let mut host = table_host_para.take().unwrap_or_default();
         host.controls.push(Control::Table(tbs.table));
         paragraphs.push(host);
@@ -803,6 +805,11 @@ fn parse_table_record(data: &[u8]) -> Result<Table> {
                 *pad = c.read_u16::<LittleEndian>()?;
             }
         }
+        // Border fill ID
+        if (c.position() as usize) + 2 <= data.len() {
+            table.border_fill_id = c.read_u16::<LittleEndian>()?;
+        }
+        // Note: col_widths will be computed from cells after table is fully parsed
     }
     Ok(table)
 }

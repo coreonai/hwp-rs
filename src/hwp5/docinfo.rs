@@ -343,7 +343,7 @@ fn parse_char_shape(data: &[u8]) -> Result<CharShape> {
 }
 
 fn parse_para_shape(data: &[u8]) -> Result<ParaShape> {
-    if data.len() < 54 {
+    if data.len() < 34 {
         return Err(HwpError::InvalidRecord(format!(
             "ParaShape too short: {} bytes",
             data.len()
@@ -352,38 +352,71 @@ fn parse_para_shape(data: &[u8]) -> Result<ParaShape> {
     let mut c = Cursor::new(data);
     let mut ps = ParaShape::default();
 
-    // Property flags 1 (u32)
+    // Property flags 1 (u32) — HWP5 spec bit layout:
+    //   0~1  : LineSpacingType (legacy, HWP 2007 and earlier)
+    //   2~4  : Alignment
+    //   5~6  : BreakLatinWord
+    //   7    : BreakNonLatinWord
+    //   8    : SnapToGrid
+    //   9~15 : Condense
+    //   16   : WidowOrphan
+    //   17   : KeepWithNext
+    //   18   : KeepLines
+    //   19   : PageBreakBefore
+    //   20~21: VerticalAlignment
+    //   22   : FontLineHeight
+    //   23~24: HeadingType
+    //   25~27: Level
     let props1 = c.read_u32::<LittleEndian>()?;
-    ps.align = Alignment::from((props1 & 0x07) as u8);
-    ps.page_break_before = props1 & (1 << 3) != 0;
-    ps.keep_with_next = props1 & (1 << 4) != 0;
-    ps.keep_together = props1 & (1 << 5) != 0;
-    ps.widow_orphan = props1 & (1 << 6) != 0;
-    ps.heading_type = ((props1 >> 7) & 0x03) as u8;
-    ps.heading_level = ((props1 >> 9) & 0x07) as u8;
+    ps.line_spacing_type = SpacingType::from((props1 & 0x03) as u8);
+    ps.align = Alignment::from(((props1 >> 2) & 0x07) as u8);
+    ps.widow_orphan = props1 & (1 << 16) != 0;
+    ps.keep_with_next = props1 & (1 << 17) != 0;
+    ps.keep_together = props1 & (1 << 18) != 0;
+    ps.page_break_before = props1 & (1 << 19) != 0;
+    ps.heading_type = ((props1 >> 23) & 0x03) as u8;
+    ps.heading_level = ((props1 >> 25) & 0x07) as u8;
 
-    // Left margin
+    // offset 4: Left margin (i32)
     ps.margin_left = c.read_i32::<LittleEndian>()?;
-    // Right margin
+    // offset 8: Right margin (i32)
     ps.margin_right = c.read_i32::<LittleEndian>()?;
-    // Indent
+    // offset 12: Indent (i32)
     ps.indent = c.read_i32::<LittleEndian>()?;
-    // Space before
+    // offset 16: Space before (i32)
     ps.space_before = c.read_i32::<LittleEndian>()?;
-    // Space after
+    // offset 20: Space after (i32)
     ps.space_after = c.read_i32::<LittleEndian>()?;
-
-    // Line spacing type + value
-    // In some versions this is: lineSpacingType(u32) + lineSpacing(i32)
-    // In others it's packed differently. Handle the common case.
-    let ls_type = c.read_u32::<LittleEndian>()?;
-    ps.line_spacing_type = SpacingType::from((ls_type & 0xFF) as u8);
+    // offset 24: Line spacing value — legacy (i32)
     ps.line_spacing = c.read_i32::<LittleEndian>()?;
-
-    // Tab def ID
+    // offset 28: Tab def ID (u16)
     ps.tab_def_id = c.read_u16::<LittleEndian>()?;
-    // Border fill ID
+    // offset 30: Heading/numbering para ID (u16) — skip
+    let _heading_id = c.read_u16::<LittleEndian>()?;
+    // offset 32: Border fill ID (u16)
     ps.border_fill_id = c.read_u16::<LittleEndian>()?;
+
+    // offset 34: Border offsets (i16 × 4 = 8 bytes) — skip
+    // offset 42: Property flags 2 (u32) — LineWrap, AutoSpacing etc.
+    // offset 46: (optional) Property flags 3 (u32) — newer LineSpacingType
+    // offset 50: (optional) LineSpacing new (u32)
+    if data.len() >= 50 {
+        // Skip border offsets (8 bytes) and read props2
+        c.set_position(42);
+        let _props2 = c.read_u32::<LittleEndian>()?;
+        // If newer line spacing fields exist, use them
+        if data.len() >= 54 {
+            let props3 = c.read_u32::<LittleEndian>()?;
+            let new_ls_type = (props3 & 0x1F) as u8;
+            if new_ls_type <= 3 {
+                ps.line_spacing_type = SpacingType::from(new_ls_type);
+            }
+            if data.len() >= 58 {
+                let new_ls = c.read_u32::<LittleEndian>()?;
+                ps.line_spacing = new_ls as i32;
+            }
+        }
+    }
 
     Ok(ps)
 }

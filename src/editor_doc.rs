@@ -574,6 +574,7 @@ fn rebuild_control(ec: &EditorControl) -> Option<Control> {
                 cell_spacing: 0,
                 padding: [0; 4],
                 caption: caption.iter().map(rebuild_paragraph).collect(),
+                col_widths: Vec::new(),
             };
             Some(Control::Table(table))
         }

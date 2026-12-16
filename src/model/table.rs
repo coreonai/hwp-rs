@@ -15,6 +15,9 @@ pub struct Table {
     pub padding: [u16; 4],
     /// Caption paragraphs (displayed below or above the table).
     pub caption: Vec<Paragraph>,
+    /// Column widths in HWP units (one per logical column).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub col_widths: Vec<u32>,
 }
 
 /// Cell border style.
@@ -89,5 +92,55 @@ impl Cell {
         self.border_top = make(bf.border_type_top, bf.border_width_top, bf.border_color_top);
         self.border_bottom = make(bf.border_type_bottom, bf.border_width_bottom, bf.border_color_bottom);
         self.fill_color = bf.fill_color;
+    }
+}
+
+impl Table {
+    /// Compute `col_widths` from cell data if not already set.
+    /// Uses cells with `col_span == 1` to determine each column's width.
+    pub fn compute_col_widths(&mut self) {
+        if !self.col_widths.is_empty() || self.cols == 0 {
+            return;
+        }
+        let cols = self.cols as usize;
+        let mut widths = vec![0u32; cols];
+        // First pass: use single-span cells
+        for cell in &self.cells {
+            if cell.col_span == 1 {
+                let c = cell.col_addr as usize;
+                if c < cols && widths[c] == 0 {
+                    widths[c] = cell.width;
+                }
+            }
+        }
+        // Second pass: use multi-span cells to fill remaining zeros
+        // Repeat until no more progress
+        for _ in 0..cols {
+            let mut changed = false;
+            for cell in &self.cells {
+                if cell.col_span > 1 {
+                    let start = cell.col_addr as usize;
+                    let span = cell.col_span as usize;
+                    let end = (start + span).min(cols);
+                    let zeros: Vec<usize> = (start..end).filter(|&c| widths[c] == 0).collect();
+                    if zeros.is_empty() {
+                        continue;
+                    }
+                    let known: u32 = (start..end).map(|c| widths[c]).sum();
+                    let remaining = cell.width.saturating_sub(known);
+                    let per = remaining / zeros.len() as u32;
+                    if per > 0 {
+                        for c in zeros {
+                            widths[c] = per;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        self.col_widths = widths;
     }
 }

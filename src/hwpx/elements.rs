@@ -225,7 +225,9 @@ pub fn parse_cell_element(e: &BytesStart<'_>) -> Cell {
     if let Some(v) = attr_parse::<u32>(e, b"Height") {
         cell.height = v;
     }
-    if let Some(v) = attr_parse::<u16>(e, b"BorderFillId") {
+    if let Some(v) = attr_parse::<u16>(e, b"borderFillIDRef")
+        .or_else(|| attr_parse::<u16>(e, b"BorderFillId"))
+    {
         cell.border_fill_id = v;
     }
     cell

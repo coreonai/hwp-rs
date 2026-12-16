@@ -435,6 +435,50 @@ fn parse_header_xml(xml: &str, doc_info: &mut DocInfo) -> Result<()> {
                         }
                     }
 
+                    // ── BorderFill ──
+                    b"borderFill" => {
+                        let mut bf = crate::model::BorderFill::default();
+                        if let Some(v) = attr_parse::<u16>(e, b"id") {
+                            bf.id = v;
+                        }
+                        // Will be populated from child elements
+                        doc_info.border_fills.push(bf);
+                    }
+                    b"leftBorder" | b"rightBorder" | b"topBorder" | b"bottomBorder" => {
+                        if let Some(bf) = doc_info.border_fills.last_mut() {
+                            let btype = attr_str(e, b"type").map(|t| match t.as_str() {
+                                "NONE" => 0u8, "SOLID" => 1, "DASH" => 2, "DOT" => 3,
+                                "DASH_DOT" => 4, "DASH_DOT_DOT" => 5, "LONG_DASH" => 6,
+                                "CIRCLE" => 7, "DOUBLE_SLIM" => 8, _ => 0,
+                            }).unwrap_or(0);
+                            let bwidth = attr_str(e, b"width").map(|w| match w.as_str() {
+                                "0.1 mm" => 0u8, "0.12 mm" => 1, "0.15 mm" => 3,
+                                "0.2 mm" => 4, "0.25 mm" => 5, "0.4 mm" => 6,
+                                "0.5 mm" => 7, "0.7 mm" => 8, _ => 0,
+                            }).unwrap_or(0);
+                            let color = attr_str(e, b"color")
+                                .map(|c| parse_hwpx_color(&c))
+                                .unwrap_or(0);
+                            match tag {
+                                b"leftBorder" => { bf.border_type_left = btype; bf.border_width_left = bwidth; bf.border_color_left = color; }
+                                b"rightBorder" => { bf.border_type_right = btype; bf.border_width_right = bwidth; bf.border_color_right = color; }
+                                b"topBorder" => { bf.border_type_top = btype; bf.border_width_top = bwidth; bf.border_color_top = color; }
+                                b"bottomBorder" => { bf.border_type_bottom = btype; bf.border_width_bottom = bwidth; bf.border_color_bottom = color; }
+                                _ => {}
+                            }
+                        }
+                    }
+                    b"winBrush" => {
+                        if let Some(bf) = doc_info.border_fills.last_mut() {
+                            if let Some(c) = attr_str(e, b"faceColor") {
+                                let color = parse_hwpx_color(&c);
+                                if color != 0 {
+                                    bf.fill_color = Some(color);
+                                }
+                            }
+                        }
+                    }
+
                     // ── Style ──
                     b"style" => {
                         let mut style = Style::default();
@@ -558,6 +602,8 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
     let mut footnote_state: Option<FootnoteBuildState> = None;
     // Header/footer parsing state: 0=none, 1=header, 2=footer
     let mut hf_mode: u8 = 0;
+    // Saved paragraph when entering a table (table is a child of the paragraph)
+    let mut saved_para_for_table: Option<Paragraph> = None;
 
     let mut buf = Vec::new();
 
@@ -680,6 +726,9 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                     b"tbl" | b"TBL" | b"TABLE" => {
                         let table = parse_table_element(e);
                         current_table = Some(table);
+                        // Save the outer paragraph — table is a child of <hp:p>
+                        // Cell sub-paragraphs will use current_para independently
+                        saved_para_for_table = current_para.take();
                     }
                     // Table row: <hp:tr> → "tr"
                     b"tr" => {
@@ -726,6 +775,23 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                             if let Some(v) = attr_parse::<u32>(e, b"height") {
                                 cell.height = v;
                             }
+                        }
+                    }
+                    // Column sizes: <hp:colSz width="N"/>
+                    b"colSz" => {
+                        if let Some(ref mut table) = current_table {
+                            if let Some(v) = attr_parse::<u32>(e, b"width") {
+                                table.col_widths.push(v);
+                            }
+                        }
+                    }
+                    // Inner margin: <hp:inMargin left="N" right="N" top="N" bottom="N"/>
+                    b"inMargin" => {
+                        if let Some(ref mut table) = current_table {
+                            table.padding[0] = attr_parse::<u16>(e, b"left").unwrap_or(0);
+                            table.padding[1] = attr_parse::<u16>(e, b"right").unwrap_or(0);
+                            table.padding[2] = attr_parse::<u16>(e, b"top").unwrap_or(0);
+                            table.padding[3] = attr_parse::<u16>(e, b"bottom").unwrap_or(0);
                         }
                     }
                     b"cellMargin" => {
@@ -973,7 +1039,7 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                         // exited cell/table
                     }
                     b"tbl" | b"TBL" | b"TABLE" => {
-                        // Flush last cell
+                        // Flush last cell paragraph into the cell
                         flush_para(
                             &mut current_para,
                             &mut current_cell,
@@ -985,12 +1051,18 @@ fn parse_section_xml(xml: &str, doc_info: &mut DocInfo) -> Result<Section> {
                             }
                         }
                         if let Some(table) = current_table.take() {
-                            // Attach table as a control on a paragraph
-                            let mut p = Paragraph::default();
-                            p.controls.push(Control::Table(table));
-                            section.paragraphs.push(p);
+                            // Restore the saved outer paragraph and attach the table
+                            current_para = saved_para_for_table.take();
+                            if let Some(ref mut para) = current_para {
+                                para.controls.push(Control::Table(table));
+                            } else {
+                                // No saved paragraph — create one
+                                let mut p = Paragraph::default();
+                                p.controls.push(Control::Table(table));
+                                current_para = Some(p);
+                            }
                         }
-                        // exited cell/table
+                        // exited table, current_para continues with remaining runs
                     }
                     b"sec" | b"SECTION" => {
                         flush_para(
