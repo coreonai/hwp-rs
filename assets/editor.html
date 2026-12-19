@@ -1079,7 +1079,7 @@
 
       // Try loading WASM module
       try {
-        const { default: wasmInit, parse_hwp_to_editor_doc, parse_hwp_bytes, extract_text, get_stats, generate_toc, export_hwpx } = await import('./pkg/hwp_rs.js?v=13');
+        const { default: wasmInit, parse_hwp_to_editor_doc, parse_hwp_bytes, extract_text, get_stats, generate_toc, export_hwpx } = await import('./pkg/hwp_rs.js?v=14');
         await wasmInit();
         wasmModule = { parse_hwp_to_editor_doc, parse_hwp_bytes, extract_text, get_stats, generate_toc, export_hwpx };
         wasmReady = true;

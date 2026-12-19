@@ -7,9 +7,9 @@ use quick_xml::Writer;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
-use crate::model::charshape::{StrikeoutType, UnderlineType};
+use crate::model::charshape::{CharShape, StrikeoutType, UnderlineType};
 use crate::model::control::Control;
-use crate::model::parashape::{Alignment, SpacingType};
+use crate::model::parashape::{Alignment, ParaShape, SpacingType};
 use crate::model::shape::ShapeObject;
 use crate::model::table::{Cell, Table};
 use crate::model::{DocInfo, HwpDocument, Paragraph, Section};
@@ -23,6 +23,93 @@ const NS_OPF: &str = "http://www.idpf.org/2007/opf/";
 
 /// Write an [`HwpDocument`] as an HWPX ZIP archive.
 pub fn write_hwpx<W: Write + Seek>(doc: &HwpDocument, writer: W) -> crate::Result<()> {
+    // Ensure DocInfo has at least one CharShape and ParaShape so Hancom can render text
+    let mut doc_info = doc.doc_info.clone();
+    if doc_info.char_shapes.is_empty() {
+        let mut cs = CharShape::default();
+        cs.height = 1000; // 10pt in HWP units (100 = 1pt)
+        doc_info.char_shapes.push(cs);
+    }
+    // Fix charshapes with broken values
+    for cs in &mut doc_info.char_shapes {
+        if cs.height == 0 {
+            cs.height = 1000;
+        }
+        // Ensure font ratios are non-zero (0 means invisible text)
+        for r in &mut cs.font_ratios {
+            if *r == 0 {
+                *r = 100;
+            }
+        }
+        // Ensure relative sizes are non-zero
+        for r in &mut cs.font_rel_sizes {
+            if *r == 0 {
+                *r = 100;
+            }
+        }
+    }
+    // Ensure all 7 font scripts have at least one font
+    {
+        use crate::model::FontFace;
+        while doc_info.fonts.len() < 7 {
+            doc_info.fonts.push(Vec::new());
+        }
+        // HANGUL (index 0) must have a Korean-capable font
+        const KOREAN_FALLBACK: &str = "맑은 고딕";
+        let has_korean_font = doc_info.fonts[0].iter().any(|f| {
+            let n = f.name.as_str();
+            // Common Korean-capable fonts
+            n.contains("고딕") || n.contains("명조") || n.contains("바탕") || n.contains("돋움")
+                || n.contains("굴림") || n.contains("궁서") || n.contains("함초롬")
+                || n.starts_with("Malgun") || n.starts_with("Nanum") || n.starts_with("본")
+                || n.starts_with("Noto Sans KR") || n.starts_with("Noto Serif KR")
+                || n.starts_with("KoPub") || n.starts_with("Pretendard")
+        });
+        if doc_info.fonts[0].is_empty() || !has_korean_font {
+            doc_info.fonts[0].insert(0, FontFace {
+                name: KOREAN_FALLBACK.to_string(),
+                ..Default::default()
+            });
+        }
+        // For other scripts, use any existing font or "맑은 고딕"
+        let fallback_name = doc_info.fonts.iter()
+            .flat_map(|f| f.iter())
+            .map(|f| f.name.clone())
+            .next()
+            .unwrap_or_else(|| KOREAN_FALLBACK.to_string());
+        for fonts in &mut doc_info.fonts[1..] {
+            if fonts.is_empty() {
+                fonts.push(FontFace {
+                    name: fallback_name.clone(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    if doc_info.para_shapes.is_empty() {
+        let mut ps = ParaShape::default();
+        ps.line_spacing = 160;
+        ps.line_spacing_type = SpacingType::Percent;
+        doc_info.para_shapes.push(ps);
+    }
+    // Sanitize parashapes with broken/garbage values
+    for ps in &mut doc_info.para_shapes {
+        // line_spacing=0 with Percent type means invisible text
+        if ps.line_spacing <= 0 && matches!(ps.line_spacing_type, SpacingType::Percent) {
+            ps.line_spacing = 160;
+        }
+        // Clamp clearly garbage values (> 10 million HWP units ≈ >70cm)
+        const MAX_HWP: i32 = 10_000_000;
+        if ps.indent.abs() > MAX_HWP { ps.indent = 0; }
+        if ps.space_before.abs() > MAX_HWP { ps.space_before = 0; }
+        if ps.space_after.abs() > MAX_HWP { ps.space_after = 0; }
+        if ps.margin_left.abs() > MAX_HWP { ps.margin_left = 0; }
+        if ps.margin_right.abs() > MAX_HWP { ps.margin_right = 0; }
+        // tab_def_id and border_fill_id should be small indices
+        if ps.tab_def_id > 1000 { ps.tab_def_id = 0; }
+        if ps.border_fill_id > 1000 { ps.border_fill_id = 0; }
+    }
+
     let mut zip = ZipWriter::new(writer);
 
     // 1. mimetype (uncompressed)
@@ -47,12 +134,12 @@ pub fn write_hwpx<W: Write + Seek>(doc: &HwpDocument, writer: W) -> crate::Resul
 
     // 5. Contents/header.xml
     zip.start_file("Contents/header.xml", deflated)?;
-    write_header_xml(&mut zip, &doc.doc_info, doc.sections.len())?;
+    write_header_xml(&mut zip, &doc_info, doc.sections.len())?;
 
     // 6. Contents/section*.xml
     for (i, section) in doc.sections.iter().enumerate() {
         zip.start_file(format!("Contents/section{}.xml", i), deflated)?;
-        write_section_xml(&mut zip, section, &doc.doc_info, i == 0)?;
+        write_section_xml(&mut zip, section, &doc_info, i == 0)?;
     }
 
     // 7. settings.xml
@@ -397,7 +484,7 @@ fn write_char_shapes<W: Write>(xw: &mut Writer<W>, di: &DocInfo) -> crate::Resul
         el.push_attribute(("id", &*i.to_string()));
         el.push_attribute(("height", &*cs.height.to_string()));
         el.push_attribute(("textColor", &*format!("#{:06X}", cs.text_color)));
-        let shade = if cs.shade_color == 0xFFFFFF { "none".to_string() } else { format!("#{:06X}", cs.shade_color) };
+        let shade = if cs.shade_color == 0xFFFFFF || cs.shade_color == 0 { "none".to_string() } else { format!("#{:06X}", cs.shade_color) };
         el.push_attribute(("shadeColor", &*shade));
         el.push_attribute(("useFontSpace", "0"));
         el.push_attribute(("useKerning", "0"));

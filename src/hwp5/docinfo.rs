@@ -56,7 +56,6 @@ fn parse_doc_info_records(records: &[Record]) -> Result<DocInfo> {
 
     // Track expected counts from ID_MAPPINGS
     let mut _expected_counts: Option<IdMappingCounts> = None;
-    let current_font_script: usize = 0;
 
     for record in records {
         match record.header.tag {
@@ -72,10 +71,10 @@ fn parse_doc_info_records(records: &[Record]) -> Result<DocInfo> {
                 }
             }
             TAG_FACE_NAME => {
+                // Face names collected here temporarily, then reassigned by reassign_fonts_by_counts
                 if let Ok(face) = parse_face_name(&record.payload) {
-                    if current_font_script < 7 {
-                        info.fonts[current_font_script].push(face);
-                    }
+                    // Put all in first bucket; reassign_fonts_by_counts will redistribute
+                    info.fonts[0].push(face);
                 }
             }
             TAG_BORDER_FILL => {
